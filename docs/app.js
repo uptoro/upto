@@ -241,11 +241,11 @@ document.addEventListener("touchstart", (event) => {
     return;
   }
   const touch = event.touches[0];
-  swipeStart = { x: touch.clientX, y: touch.clientY };
+  swipeStart = { x: touch.clientX, y: touch.clientY, left: $("app").scrollLeft };
 }, { passive: true });
 
 document.addEventListener("touchend", (event) => {
-  if (!current || $("app").classList.contains("page-mode") || !swipeStart || event.changedTouches.length !== 1) {
+  if (!current || !swipeStart || event.changedTouches.length !== 1) {
     swipeStart = null;
     return;
   }
@@ -253,11 +253,18 @@ document.addEventListener("touchend", (event) => {
   const dx = touch.clientX - swipeStart.x;
   const dy = touch.clientY - swipeStart.y;
   const startedAtLeftEdge = swipeStart.x <= 36;
+  const startLeft = swipeStart.left;
   swipeStart = null;
 
-  if (startedAtLeftEdge && dx >= 90 && Math.abs(dy) <= 70) {
-    showList();
+  if ($("app").classList.contains("page-mode")) {
+    if (Math.abs(dx) > 40 && Math.abs(dy) < 90) {
+      const width = $("app").clientWidth;
+      const target = Math.max(0, startLeft + (dx < 0 ? width : -width));
+      $("app").scrollTo({ left: target, behavior: "smooth" });
+    }
+    return;
   }
+  if (startedAtLeftEdge && dx >= 90 && Math.abs(dy) <= 70) showList();
 }, { passive: true });
 
 let saveTimer;
