@@ -49,5 +49,4 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 
 .restart-icon { display:inline-flex; align-items:center; justify-content:center; width:40px; min-width:40px; height:40px; padding:0; border:1px solid var(--line); border-radius:50%; background:var(--card); color:var(--accent); font-size:25px; line-height:1; }
 #font-tools .restart-icon { width:40px; min-width:40px; padding:0; font-size:26px; }
-.home-restart { flex:none; }
-.home-restart:disabled { opacity:.35; }
+.home-restart { flex:none; width:48px; min-width:48px; height:48px; font-size:30px; border:1px solid var(--accent); opacity:1; }
