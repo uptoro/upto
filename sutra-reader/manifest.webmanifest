@@ -1,0 +1,9 @@
+{
+  "name": "경전 읽기",
+  "short_name": "경전읽기",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#f6f1e7",
+  "theme_color": "#f6f1e7",
+  "lang": "ko"
+}
