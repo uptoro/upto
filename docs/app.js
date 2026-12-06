@@ -142,7 +142,41 @@ function showImportForm() {
 function itemButton(s, cls = "") {
   const b = el("button", { className: "item " + cls }, [s.title, el("small", { textContent: s.subtitle || "" })]);
   b.onclick = () => openSutra(s.id);
-  return b;
+  if (!s.id.startsWith("my-")) return b;
+
+  const row = el("div", { className: "swipe-row" }, [b]);
+  const remove = el("button", {
+    className: "delete-sutra",
+    type: "button",
+    textContent: "삭제",
+    "aria-label": s.title + " 삭제"
+  });
+  remove.onclick = () => {
+    if (!confirm("「" + s.title + "」 경전을 삭제할까요?")) return;
+    const remaining = store.get("mySutras", []).filter((item) => item.id !== s.id);
+    store.set("mySutras", remaining);
+    sutras = sutras.filter((item) => item.id !== s.id);
+    if (store.get("last", null) === s.id) store.set("last", null);
+    showList();
+  };
+  row.append(remove);
+
+  let start = null;
+  row.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1) { start = null; return; }
+    start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+  }, { passive: true });
+  row.addEventListener("touchend", (event) => {
+    if (!start || event.changedTouches.length !== 1) { start = null; return; }
+    const dx = event.changedTouches[0].clientX - start.x;
+    const dy = event.changedTouches[0].clientY - start.y;
+    start = null;
+    if (Math.abs(dy) > 35 || Math.abs(dx) < 55) return;
+    document.querySelectorAll(".swipe-row.revealed").forEach((item) => item.classList.remove("revealed"));
+    if (dx < 0) row.classList.add("revealed");
+    else row.classList.remove("revealed");
+  }, { passive: true });
+  return row;
 }
 
 function openSutra(id) {
