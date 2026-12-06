@@ -55,6 +55,8 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 
 .swipe-row {
   display:grid;
+  width:100%;
+  touch-action:pan-y;
   grid-template-columns:minmax(0, 1fr) 0;
   gap:8px;
   overflow:hidden;
