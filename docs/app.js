@@ -42,8 +42,7 @@ function showList() {
     textContent: "↻",
     type: "button",
     title: "마지막 경전을 처음부터 읽기",
-    "aria-label": "마지막 경전을 처음부터 읽기",
-    disabled: !lastSutra
+    "aria-label": "마지막 경전을 처음부터 읽기"
   });
   homeRestart.onclick = () => {
     if (!lastSutra) return;
