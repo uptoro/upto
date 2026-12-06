@@ -141,8 +141,10 @@ function showImportForm() {
 
 function itemButton(s, cls = "") {
   const b = el("button", { className: "item " + cls }, [s.title, el("small", { textContent: s.subtitle || "" })]);
-  b.onclick = () => openSutra(s.id);
-  if (!s.id.startsWith("my-")) return b;
+  if (!s.id.startsWith("my-")) {
+    b.onclick = () => openSutra(s.id);
+    return b;
+  }
 
   const row = el("div", { className: "swipe-row" }, [b]);
   const remove = el("button", {
@@ -162,20 +164,39 @@ function itemButton(s, cls = "") {
   row.append(remove);
 
   let start = null;
+  let horizontalSwipe = false;
+  let suppressClick = false;
+  row.addEventListener("click", (event) => {
+    if (!suppressClick) return;
+    event.preventDefault();
+    event.stopPropagation();
+    suppressClick = false;
+  }, true);
   row.addEventListener("touchstart", (event) => {
     if (event.touches.length !== 1) { start = null; return; }
     start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+    horizontalSwipe = false;
+  }, { passive: true });
+  row.addEventListener("touchmove", (event) => {
+    if (!start || event.touches.length !== 1) return;
+    const dx = event.touches[0].clientX - start.x;
+    const dy = event.touches[0].clientY - start.y;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) horizontalSwipe = true;
   }, { passive: true });
   row.addEventListener("touchend", (event) => {
     if (!start || event.changedTouches.length !== 1) { start = null; return; }
     const dx = event.changedTouches[0].clientX - start.x;
     const dy = event.changedTouches[0].clientY - start.y;
     start = null;
-    if (Math.abs(dy) > 35 || Math.abs(dx) < 55) return;
+    if (!horizontalSwipe || Math.abs(dy) > 45 || Math.abs(dx) < 50) return;
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 700);
     document.querySelectorAll(".swipe-row.revealed").forEach((item) => item.classList.remove("revealed"));
     if (dx < 0) row.classList.add("revealed");
     else row.classList.remove("revealed");
   }, { passive: true });
+
+  b.onclick = () => openSutra(s.id);
   return row;
 }
 
