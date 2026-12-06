@@ -28,7 +28,7 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
   border-radius:10px; background:var(--card); color:var(--accent); font-size:18px; }
 #font-tools output { min-width:42px; text-align:center; font-size:14px; font-variant-numeric:tabular-nums; }
 
-.home-actions { display:grid; grid-template-columns:minmax(0, 1fr) 48px; align-items:stretch; gap:10px; width:100%; margin:8px 0 18px; }
+.home-actions { display:grid; grid-template-columns:minmax(0, 1fr) 58px 48px; align-items:stretch; gap:10px; width:100%; margin:8px 0 18px; }
 .home-actions .add-sutra { display:block; width:100%; min-width:0; margin:0; padding:14px 8px; border:1px dashed var(--accent); border-radius:12px; background:var(--card); color:var(--accent); font-size:16px; white-space:nowrap; }
 .home-actions .home-restart { grid-column:2; grid-row:1; align-self:center; justify-self:end; }
 .import-panel { padding:8px 0 24px; }
@@ -132,3 +132,9 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 .folder-heading { margin-top:28px; padding:9px 11px; border-left:3px solid var(--accent); border-radius:3px; background:var(--line); color:var(--fg); font-weight:600; }
 .sutra-menu .move-label { padding:7px 8px 4px; color:var(--muted); font-size:12px; }
 .sutra-menu .move-folder { display:block; width:100%; min-height:40px; margin:0 0 6px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); font:inherit; font-size:14px; }
+
+.home-actions .home-options { min-width:58px; min-height:48px; padding:0 8px; border:1px solid var(--line); border-radius:11px; background:var(--card); color:var(--accent); font-size:14px; }
+.home-mode-menu { position:relative; z-index:3; display:flex; flex-direction:column; gap:4px; width:100%; margin:-10px 0 14px; padding:6px; border:1px solid var(--line); border-radius:12px; background:var(--card); box-shadow:0 5px 18px rgba(0,0,0,.12); }
+.home-mode-menu[hidden] { display:none; }
+.home-mode-menu button { min-height:42px; padding:8px 12px; border:0; border-radius:8px; background:transparent; color:var(--fg); font-size:14px; text-align:left; }
+.home-mode-menu button[aria-pressed="true"] { background:var(--line); color:var(--accent); font-weight:700; }
