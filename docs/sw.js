@@ -1,4 +1,4 @@
-const CACHE = "sutra-v23";
+const CACHE = "sutra-v24";
 const FILES = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "data/sutras.json"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))));
 self.addEventListener("activate", (e) =>
