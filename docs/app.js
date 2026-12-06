@@ -73,8 +73,36 @@ function showList() {
     store.set("scroll:" + lastSutra.id, 0);
     openSutra(lastSutra.id);
   };
-  homeActions.append(addButton, homeRestart);
-  app.append(homeActions);
+  const homeOptions = el("button", {
+    className: "home-options",
+    textContent: "옵션",
+    type: "button",
+    "aria-label": "읽기 방식 옵션",
+    "aria-expanded": "false"
+  });
+  const homeModeMenu = el("div", { className: "home-mode-menu", hidden: true });
+  ["scroll", "page"].forEach((mode) => {
+    const option = el("button", {
+      type: "button",
+      textContent: mode === "scroll" ? "스크롤 읽기" : "좌우 넘기기",
+      "aria-pressed": String(store.get("readingMode", "scroll") === mode)
+    });
+    option.onclick = () => {
+      store.set("readingMode", mode);
+      homeModeMenu.querySelectorAll("button").forEach((button, index) => {
+        button.setAttribute("aria-pressed", String((index === 0 ? "scroll" : "page") === mode));
+      });
+      homeModeMenu.hidden = true;
+      homeOptions.setAttribute("aria-expanded", "false");
+    };
+    homeModeMenu.append(option);
+  });
+  homeOptions.onclick = () => {
+    homeModeMenu.hidden = !homeModeMenu.hidden;
+    homeOptions.setAttribute("aria-expanded", String(!homeModeMenu.hidden));
+  };
+  homeActions.append(addButton, homeOptions, homeRestart);
+  app.append(homeActions, homeModeMenu);
   const folderCreate = el("button", { className: "create-folder", type: "button", textContent: "＋ 폴더 만들기" });
   folderCreate.onclick = createFolder;
   app.append(folderCreate);
