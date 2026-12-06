@@ -28,8 +28,9 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
   border-radius:10px; background:var(--card); color:var(--accent); font-size:18px; }
 #font-tools output { min-width:42px; text-align:center; font-size:14px; font-variant-numeric:tabular-nums; }
 
-.home-actions { display:flex; align-items:center; gap:10px; margin:8px 0 18px; }
-.add-sutra { display:block; flex:1; min-width:0; margin:0; padding:14px 10px; border:1px dashed var(--accent); border-radius:12px; background:var(--card); color:var(--accent); font-size:16px; }
+.home-actions { display:grid; grid-template-columns:minmax(0, 1fr) 48px; align-items:stretch; gap:10px; width:100%; margin:8px 0 18px; }
+.home-actions .add-sutra { display:block; width:100%; min-width:0; margin:0; padding:14px 8px; border:1px dashed var(--accent); border-radius:12px; background:var(--card); color:var(--accent); font-size:16px; white-space:nowrap; }
+.home-actions .home-restart { grid-column:2; grid-row:1; align-self:center; justify-self:end; }
 .import-panel { padding:8px 0 24px; }
 .import-panel h2 { margin:8px 0; font-size:20px; }
 .import-help { color:var(--muted); font-size:14px; line-height:1.6; }
