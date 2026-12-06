@@ -15,7 +15,7 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
   border-radius:14px; background:var(--card); color:var(--fg); font-size:17px; }
 .item small { display:block; margin-top:4px; color:var(--muted); font-size:13px; }
 .note { margin-top:32px; padding:12px; font-size:13px; color:var(--muted); border-top:1px solid var(--line); }
-.text { font-size:var(--fs); line-height:1.7; word-break:keep-all; }
+.text { padding-top:14px; font-size:var(--fs); line-height:1.7; word-break:keep-all; }
 .text p { margin:0 0 1.1em; white-space:pre-line; }
 .text .orig { color:var(--muted); font-size:.85em; margin-top:-.6em; }
 .resume { border-color:var(--accent); }
@@ -116,7 +116,7 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 #page-controls { display:flex; align-items:center; gap:4px; }
 #page-controls[hidden] { display:none; }
 #page-controls button { min-width:34px; width:34px; min-height:40px; padding:0; border:1px solid var(--line); border-radius:9px; background:var(--card); color:var(--accent); font-size:25px; line-height:1; }
-#app.page-mode { height:calc(100dvh - 132px); overflow-x:auto; overflow-y:hidden; padding:16px 20px 24px; scroll-snap-type:x mandatory; overscroll-behavior-x:contain; }
+#app.page-mode { height:calc(100dvh - 190px); overflow-x:auto; overflow-y:hidden; padding:16px 20px 24px; scroll-snap-type:x mandatory; overscroll-behavior-x:contain; }
 #app.page-mode .text { height:100%; column-width:calc(100vw - 40px); column-gap:40px; column-fill:auto; }
 #app.page-mode .text p { break-inside:avoid; }
 #app.page-mode .note { break-inside:avoid; }
