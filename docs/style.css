@@ -53,28 +53,52 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 .home-restart { flex:none; width:48px; min-width:48px; height:48px; font-size:30px; border:1px solid var(--accent); opacity:1; }
 
 
-.swipe-row {
-  display:grid;
+
+.personal-row {
+  position:relative;
+  display:flex;
+  align-items:center;
+  gap:6px;
   width:100%;
-  touch-action:pan-y;
-  grid-template-columns:minmax(0, 1fr) 0;
-  gap:8px;
-  overflow:hidden;
-  transition:grid-template-columns .18s ease;
 }
-.swipe-row.revealed {
-  grid-template-columns:minmax(0, 1fr) 68px;
-}
-.swipe-row .item {
+.personal-row .item {
+  flex:1;
+  width:auto;
   min-width:0;
   margin:8px 0;
 }
-.delete-sutra {
-  align-self:stretch;
-  width:68px;
+.sutra-more {
+  flex:none;
+  width:42px;
+  height:48px;
   margin:8px 0;
-  border:0;
+  border:1px solid var(--line);
   border-radius:12px;
+  background:var(--card);
+  color:var(--muted);
+  font-size:27px;
+  line-height:1;
+}
+.sutra-menu {
+  position:absolute;
+  z-index:3;
+  top:58px;
+  right:0;
+  min-width:104px;
+  padding:5px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--card);
+  box-shadow:0 5px 18px rgba(0,0,0,.16);
+}
+.sutra-menu[hidden] { display:none; }
+.sutra-menu .delete-sutra {
+  display:block;
+  width:100%;
+  min-height:42px;
+  padding:8px 14px;
+  border:0;
+  border-radius:8px;
   background:#b83b32;
   color:#fff;
   font-size:15px;
