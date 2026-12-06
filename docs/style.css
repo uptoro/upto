@@ -28,7 +28,8 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
   border-radius:10px; background:var(--card); color:var(--accent); font-size:18px; }
 #font-tools output { min-width:42px; text-align:center; font-size:14px; font-variant-numeric:tabular-nums; }
 
-.add-sutra { display:block; width:100%; margin:8px 0 18px; padding:14px; border:1px dashed var(--accent); border-radius:12px; background:var(--card); color:var(--accent); font-size:16px; }
+.home-actions { display:flex; align-items:center; gap:10px; margin:8px 0 18px; }
+.add-sutra { display:block; flex:1; min-width:0; margin:0; padding:14px 10px; border:1px dashed var(--accent); border-radius:12px; background:var(--card); color:var(--accent); font-size:16px; }
 .import-panel { padding:8px 0 24px; }
 .import-panel h2 { margin:8px 0; font-size:20px; }
 .import-help { color:var(--muted); font-size:14px; line-height:1.6; }
@@ -39,16 +40,14 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 .import-actions button { flex:1; min-height:46px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); font-size:16px; }
 .import-actions button:last-child { background:var(--accent); color:#fff; border-color:var(--accent); }
 
-#font-tools #restart-reading { min-width:auto; padding:0 12px; font-size:14px; white-space:nowrap; }
 @media (max-width:420px) {
   #font-tools { gap:7px; padding-left:8px; padding-right:8px; }
   #font-tools .font-label { margin-right:0; font-size:12px; }
   #font-tools button { min-width:40px; padding:0 7px; }
-  #font-tools #restart-reading { padding:0 9px; font-size:13px; }
   #font-tools output { min-width:36px; font-size:13px; }
 }
 
 .restart-icon { display:inline-flex; align-items:center; justify-content:center; width:40px; min-width:40px; height:40px; padding:0; border:1px solid var(--line); border-radius:50%; background:var(--card); color:var(--accent); font-size:25px; line-height:1; }
 #font-tools .restart-icon { width:40px; min-width:40px; padding:0; font-size:26px; }
-.home-restart { margin:0 0 12px auto; }
+.home-restart { flex:none; }
 .home-restart:disabled { opacity:.35; }
