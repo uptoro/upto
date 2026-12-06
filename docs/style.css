@@ -104,3 +104,24 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
   font-size:15px;
   font-weight:600;
 }
+
+
+/* 읽기 방식 옵션 및 좌우 페이지 넘김 */
+#font-tools { flex-wrap:wrap; position:relative; }
+#reading-options { min-width:48px; min-height:40px; padding:0 10px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--accent); font-size:14px; }
+#reading-mode-menu { position:absolute; z-index:8; top:calc(100% + 5px); right:54px; display:flex; flex-direction:column; min-width:132px; padding:5px; border:1px solid var(--line); border-radius:12px; background:var(--card); box-shadow:0 5px 18px rgba(0,0,0,.16); }
+#reading-mode-menu[hidden] { display:none; }
+#reading-mode-menu button { width:100%; min-height:42px; border:0; border-radius:8px; background:transparent; color:var(--fg); font-size:14px; text-align:left; }
+#reading-mode-menu button[aria-pressed="true"] { background:var(--line); color:var(--accent); font-weight:700; }
+#page-controls { display:flex; align-items:center; gap:4px; }
+#page-controls[hidden] { display:none; }
+#page-controls button { min-width:34px; width:34px; min-height:40px; padding:0; border:1px solid var(--line); border-radius:9px; background:var(--card); color:var(--accent); font-size:25px; line-height:1; }
+#app.page-mode { height:calc(100dvh - 132px); overflow-x:auto; overflow-y:hidden; padding:16px 20px 24px; scroll-snap-type:x mandatory; overscroll-behavior-x:contain; }
+#app.page-mode .text { height:100%; column-width:calc(100vw - 40px); column-gap:40px; column-fill:auto; }
+#app.page-mode .text p { break-inside:avoid; }
+#app.page-mode .note { break-inside:avoid; }
+@media (max-width:420px) {
+  #reading-options { min-width:43px; padding:0 7px; font-size:13px; }
+  #page-controls { gap:2px; }
+  #page-controls button { min-width:30px; width:30px; }
+}
