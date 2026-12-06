@@ -75,20 +75,50 @@ function showList() {
   };
   homeActions.append(addButton, homeRestart);
   app.append(homeActions);
+  const folderCreate = el("button", { className: "create-folder", type: "button", textContent: "＋ 폴더 만들기" });
+  folderCreate.onclick = createFolder;
+  app.append(folderCreate);
   if (lastSutra) {
     app.append(el("div", { className: "group", textContent: "이어 읽기" }));
     app.append(itemButton(lastSutra, "resume"));
   }
-  const groups = {};
-  sutras.forEach((s) => (groups[s.group] ??= []).push(s));
-  for (const [g, list] of Object.entries(groups)) {
+  const builtInGroups = {};
+  const personal = sutras.filter((s) => s.id.startsWith("my-"));
+  sutras.filter((s) => !s.id.startsWith("my-")).forEach((s) => (builtInGroups[s.group] ??= []).push(s));
+  for (const [g, list] of Object.entries(builtInGroups)) {
     app.append(el("div", { className: "group", textContent: g }));
     list.forEach((s) => app.append(itemButton(s)));
   }
+  const folders = store.get("myFolders", []);
+  const unfiled = personal.filter((s) => !s.folderId || !folders.some((f) => f.id === s.folderId));
+  if (unfiled.length) {
+    app.append(el("div", { className: "group", textContent: "내 경전" }));
+    unfiled.forEach((s) => app.append(itemButton(s)));
+  }
+  folders.forEach((folder) => {
+    const contents = personal.filter((s) => s.folderId === folder.id);
+    app.append(el("div", { className: "group folder-heading", textContent: "▰ " + folder.name + " · " + contents.length }));
+    contents.forEach((s) => app.append(itemButton(s)));
+  });
   app.append(el("div", { className: "note", textContent: "현재는 샘플 경전만 들어 있습니다. 한글대장경 본문은 이용 조건을 확인한 뒤 추가할 예정입니다." }));
   window.scrollTo(0, 0);
 }
 
+
+function createFolder() {
+  const name = prompt("새 폴더 이름을 입력해 주세요.");
+  if (name === null) return;
+  const clean = name.trim();
+  if (!clean) { alert("폴더 이름을 입력해 주세요."); return; }
+  const folders = store.get("myFolders", []);
+  if (folders.some((f) => f.name.toLowerCase() === clean.toLowerCase())) {
+    alert("같은 이름의 폴더가 이미 있습니다.");
+    return;
+  }
+  folders.push({ id: "folder-" + Date.now(), name: clean });
+  store.set("myFolders", folders);
+  showList();
+}
 
 function showImportForm() {
   const app = $("app");
@@ -180,6 +210,21 @@ function itemButton(s, cls = "") {
     "aria-expanded": "false"
   });
   const menu = el("div", { className: "sutra-menu", hidden: true });
+  const moveLabel = el("div", { className: "move-label", textContent: "폴더로 이동" });
+  const folderSelect = el("select", { className: "move-folder", "aria-label": "경전을 이동할 폴더" });
+  folderSelect.append(el("option", { value: "", textContent: "내 경전 (폴더 없음)" }));
+  store.get("myFolders", []).forEach((folder) => {
+    folderSelect.append(el("option", { value: folder.id, textContent: folder.name }));
+  });
+  folderSelect.value = s.folderId || "";
+  folderSelect.onchange = () => {
+    const saved = store.get("mySutras", []);
+    const target = saved.find((item) => item.id === s.id);
+    if (target) target.folderId = folderSelect.value || null;
+    store.set("mySutras", saved);
+    s.folderId = folderSelect.value || null;
+    showList();
+  };
   const remove = el("button", {
     className: "delete-sutra",
     type: "button",
@@ -203,7 +248,7 @@ function itemButton(s, cls = "") {
     showList();
   };
 
-  menu.append(remove);
+  menu.append(moveLabel, folderSelect, remove);
   row.append(more, menu);
   return row;
 }
