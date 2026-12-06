@@ -125,3 +125,10 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
   #page-controls { gap:2px; }
   #page-controls button { min-width:30px; width:30px; }
 }
+
+
+/* 개인 경전 폴더 */
+.create-folder { display:block; width:100%; min-height:44px; margin:0 0 18px; padding:10px 14px; border:1px solid var(--line); border-radius:11px; background:var(--card); color:var(--accent); font-size:15px; text-align:left; }
+.folder-heading { margin-top:28px; padding:9px 11px; border-left:3px solid var(--accent); border-radius:3px; background:var(--line); color:var(--fg); font-weight:600; }
+.sutra-menu .move-label { padding:7px 8px 4px; color:var(--muted); font-size:12px; }
+.sutra-menu .move-folder { display:block; width:100%; min-height:40px; margin:0 0 6px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); font:inherit; font-size:14px; }
