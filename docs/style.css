@@ -141,3 +141,7 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 .home-mode-menu[hidden] { display:none; }
 .home-mode-menu button { min-height:42px; padding:8px 12px; border:0; border-radius:8px; background:transparent; color:var(--fg); font-size:14px; text-align:left; }
 .home-mode-menu button[aria-pressed="true"] { background:var(--line); color:var(--accent); font-weight:700; }
+
+
+/* 앱 버전 표시 */
+#app-version { position:fixed; left:12px; bottom:calc(env(safe-area-inset-bottom) + 8px); z-index:10; padding:3px 6px; border-radius:6px; background:color-mix(in srgb, var(--bg) 82%, transparent); color:var(--muted); font-family:-apple-system,sans-serif; font-size:10px; line-height:1.2; opacity:.72; pointer-events:none; }
