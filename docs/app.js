@@ -73,6 +73,33 @@ function openSutra(id) {
   window.scrollTo(0, store.get("scroll:" + id, 0));
 }
 
+
+let swipeStart = null;
+document.addEventListener("touchstart", (event) => {
+  if (!current || event.touches.length !== 1) {
+    swipeStart = null;
+    return;
+  }
+  const touch = event.touches[0];
+  swipeStart = { x: touch.clientX, y: touch.clientY };
+}, { passive: true });
+
+document.addEventListener("touchend", (event) => {
+  if (!current || !swipeStart || event.changedTouches.length !== 1) {
+    swipeStart = null;
+    return;
+  }
+  const touch = event.changedTouches[0];
+  const dx = touch.clientX - swipeStart.x;
+  const dy = touch.clientY - swipeStart.y;
+  const startedAtLeftEdge = swipeStart.x <= 36;
+  swipeStart = null;
+
+  if (startedAtLeftEdge && dx >= 90 && Math.abs(dy) <= 70) {
+    showList();
+  }
+}, { passive: true });
+
 let saveTimer;
 window.addEventListener("scroll", () => {
   if (!current) return;
