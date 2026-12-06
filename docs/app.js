@@ -146,13 +146,30 @@ function itemButton(s, cls = "") {
     return b;
   }
 
-  const row = el("div", { className: "swipe-row" }, [b]);
+  const row = el("div", { className: "personal-row" }, [b]);
+  const more = el("button", {
+    className: "sutra-more",
+    type: "button",
+    textContent: "⋯",
+    title: "경전 메뉴",
+    "aria-label": s.title + " 메뉴",
+    "aria-expanded": "false"
+  });
+  const menu = el("div", { className: "sutra-menu", hidden: true });
   const remove = el("button", {
     className: "delete-sutra",
     type: "button",
-    textContent: "삭제",
-    "aria-label": s.title + " 삭제"
+    textContent: "삭제"
   });
+
+  b.onclick = () => openSutra(s.id);
+  more.onclick = () => {
+    const willOpen = menu.hidden;
+    document.querySelectorAll(".sutra-menu").forEach((item) => { item.hidden = true; });
+    document.querySelectorAll(".sutra-more").forEach((item) => item.setAttribute("aria-expanded", "false"));
+    menu.hidden = !willOpen;
+    more.setAttribute("aria-expanded", String(willOpen));
+  };
   remove.onclick = () => {
     if (!confirm("「" + s.title + "」 경전을 삭제할까요?")) return;
     const remaining = store.get("mySutras", []).filter((item) => item.id !== s.id);
@@ -161,42 +178,9 @@ function itemButton(s, cls = "") {
     if (store.get("last", null) === s.id) store.set("last", null);
     showList();
   };
-  row.append(remove);
 
-  let start = null;
-  let horizontalSwipe = false;
-  let suppressClick = false;
-  row.addEventListener("click", (event) => {
-    if (!suppressClick) return;
-    event.preventDefault();
-    event.stopPropagation();
-    suppressClick = false;
-  }, true);
-  row.addEventListener("touchstart", (event) => {
-    if (event.touches.length !== 1) { start = null; return; }
-    start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
-    horizontalSwipe = false;
-  }, { passive: true });
-  row.addEventListener("touchmove", (event) => {
-    if (!start || event.touches.length !== 1) return;
-    const dx = event.touches[0].clientX - start.x;
-    const dy = event.touches[0].clientY - start.y;
-    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) horizontalSwipe = true;
-  }, { passive: true });
-  row.addEventListener("touchend", (event) => {
-    if (!start || event.changedTouches.length !== 1) { start = null; return; }
-    const dx = event.changedTouches[0].clientX - start.x;
-    const dy = event.changedTouches[0].clientY - start.y;
-    start = null;
-    if (!horizontalSwipe || Math.abs(dy) > 45 || Math.abs(dx) < 50) return;
-    suppressClick = true;
-    setTimeout(() => { suppressClick = false; }, 700);
-    document.querySelectorAll(".swipe-row.revealed").forEach((item) => item.classList.remove("revealed"));
-    if (dx < 0) row.classList.add("revealed");
-    else row.classList.remove("revealed");
-  }, { passive: true });
-
-  b.onclick = () => openSutra(s.id);
+  menu.append(remove);
+  row.append(more, menu);
   return row;
 }
 
