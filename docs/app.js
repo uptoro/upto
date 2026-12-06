@@ -165,6 +165,11 @@ window.addEventListener("scroll", () => {
 });
 
 $("back").onclick = showList;
+$("restart-reading").onclick = () => {
+  if (!current) return;
+  store.set("scroll:" + current.id, 0);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+};
 $("bigger").onclick = () => { store.set("fs", Math.min(36, store.get("fs", 20) + 2)); applySettings(); };
 $("smaller").onclick = () => { store.set("fs", Math.max(14, store.get("fs", 20) - 2)); applySettings(); };
 $("theme").onclick = () => {
