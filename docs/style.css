@@ -51,3 +51,30 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 .restart-icon { display:inline-flex; align-items:center; justify-content:center; width:40px; min-width:40px; height:40px; padding:0; border:1px solid var(--line); border-radius:50%; background:var(--card); color:var(--accent); font-size:25px; line-height:1; }
 #font-tools .restart-icon { width:40px; min-width:40px; padding:0; font-size:26px; }
 .home-restart { flex:none; width:48px; min-width:48px; height:48px; font-size:30px; border:1px solid var(--accent); opacity:1; }
+
+
+.swipe-row {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) 0;
+  gap:8px;
+  overflow:hidden;
+  transition:grid-template-columns .18s ease;
+}
+.swipe-row.revealed {
+  grid-template-columns:minmax(0, 1fr) 68px;
+}
+.swipe-row .item {
+  min-width:0;
+  margin:8px 0;
+}
+.delete-sutra {
+  align-self:stretch;
+  width:68px;
+  margin:8px 0;
+  border:0;
+  border-radius:12px;
+  background:#b83b32;
+  color:#fff;
+  font-size:15px;
+  font-weight:600;
+}
