@@ -23,6 +23,15 @@
   <button id="smaller" aria-label="글자 작게">가−</button>
   <output id="font-size" aria-live="polite">20px</output>
   <button id="bigger" aria-label="글자 크게">가+</button>
+  <button id="reading-options" type="button" aria-label="읽기 방식 옵션" aria-expanded="false">옵션</button>
+  <div id="reading-mode-menu" hidden>
+    <button type="button" data-mode="scroll">스크롤 읽기</button>
+    <button type="button" data-mode="page">좌우 넘기기</button>
+  </div>
+  <div id="page-controls" hidden>
+    <button id="page-prev" type="button" aria-label="이전 페이지">‹</button>
+    <button id="page-next" type="button" aria-label="다음 페이지">›</button>
+  </div>
   <button id="restart-reading" class="restart-icon" aria-label="처음부터 다시 읽기" title="처음부터 다시 읽기">↻</button>
 </div>
 <main id="app"></main>
