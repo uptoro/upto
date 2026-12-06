@@ -38,6 +38,20 @@ function showList() {
 
   const last = store.get("last", null);
   const lastSutra = sutras.find((s) => s.id === last);
+  const homeRestart = el("button", {
+    className: "home-restart restart-icon",
+    textContent: "↻",
+    type: "button",
+    title: "마지막 경전을 처음부터 읽기",
+    "aria-label": "마지막 경전을 처음부터 읽기",
+    disabled: !lastSutra
+  });
+  homeRestart.onclick = () => {
+    if (!lastSutra) return;
+    store.set("scroll:" + lastSutra.id, 0);
+    openSutra(lastSutra.id);
+  };
+  app.append(homeRestart);
   if (lastSutra) {
     app.append(el("div", { className: "group", textContent: "이어 읽기" }));
     app.append(itemButton(lastSutra, "resume"));
