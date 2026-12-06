@@ -84,7 +84,21 @@ function showImportForm() {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
     try {
-      bodyInput.value = await file.text();
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let decoded;
+      if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+        decoded = new TextDecoder("utf-16le").decode(buffer);
+      } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+        decoded = new TextDecoder("utf-16be").decode(buffer);
+      } else {
+        try {
+          decoded = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+        } catch {
+          decoded = new TextDecoder("euc-kr").decode(buffer);
+        }
+      }
+      bodyInput.value = decoded.replace(/^\uFEFF/, "");
       if (!titleInput.value) titleInput.value = file.name.replace(/\.txt$/i, "");
     } catch {
       alert("파일을 읽지 못했습니다. 텍스트를 직접 복사해 붙여넣어 주세요.");
@@ -97,7 +111,14 @@ function showImportForm() {
       alert("경전 제목과 본문을 입력해 주세요.");
       return;
     }
-    const paragraphs = raw.split(/\n\s*\n+/).map((part) => part.trim()).filter(Boolean).map((ko) => ({ ko }));
+    const parts = raw.split(/\n\s*\n+/).map((part) => part.trim()).filter(Boolean);
+    // 제목이 본문 첫 문단에도 들어 있는 경우 읽기 화면에서 중복 표시하지 않음
+    if (parts.length && parts[0].replace(/\s+/g, " ") === title.replace(/\s+/g, " ")) parts.shift();
+    if (!parts.length) {
+      alert("제목을 제외한 본문 내용을 입력해 주세요.");
+      return;
+    }
+    const paragraphs = parts.map((ko) => ({ ko }));
     const added = store.get("mySutras", []);
     const s = {
       id: "my-" + Date.now(),
