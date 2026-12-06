@@ -8,7 +8,10 @@ let sutras = [];
 let current = null;
 
 function applySettings() {
-  document.documentElement.style.setProperty("--fs", store.get("fs", 20) + "px");
+  const size = store.get("fs", 20);
+  document.documentElement.style.setProperty("--fs", size + "px");
+  const sizeLabel = $("font-size");
+  if (sizeLabel) sizeLabel.textContent = size + "px";
   document.documentElement.dataset.theme = store.get("theme", "light");
 }
 
@@ -25,6 +28,7 @@ function showList() {
   $("title").textContent = "경전 읽기";
   $("back").hidden = true;
   $("tools").hidden = true;
+  $("font-tools").hidden = true;
   const app = $("app");
   app.replaceChildren();
 
@@ -59,6 +63,7 @@ function openSutra(id) {
   $("title").textContent = s.title;
   $("back").hidden = false;
   $("tools").hidden = false;
+  $("font-tools").hidden = false;
   const box = el("article", { className: "text" });
   s.paragraphs.forEach((p) => {
     box.append(el("p", { textContent: p.ko }));
