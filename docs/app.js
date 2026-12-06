@@ -32,6 +32,10 @@ function showList() {
   const app = $("app");
   app.replaceChildren();
 
+  const addButton = el("button", { className: "add-sutra", textContent: "＋ 내 경전 추가하기" });
+  addButton.onclick = showImportForm;
+  app.append(addButton);
+
   const last = store.get("last", null);
   const lastSutra = sutras.find((s) => s.id === last);
   if (lastSutra) {
@@ -46,6 +50,59 @@ function showList() {
   }
   app.append(el("div", { className: "note", textContent: "현재는 샘플 경전만 들어 있습니다. 한글대장경 본문은 이용 조건을 확인한 뒤 추가할 예정입니다." }));
   window.scrollTo(0, 0);
+}
+
+
+function showImportForm() {
+  const app = $("app");
+  const panel = el("section", { className: "import-panel" });
+  panel.append(el("h2", { textContent: "내 경전 추가하기" }));
+  panel.append(el("p", { className: "import-help", textContent: "텍스트를 붙여넣거나 .txt 파일을 선택해 주세요. HWP 파일은 한글에서 본문을 복사한 뒤 아래 칸에 붙여넣으면 됩니다." }));
+
+  const titleInput = el("input", { type: "text", placeholder: "경전 제목", className: "import-title", maxLength: 100 });
+  const sourceInput = el("input", { type: "text", placeholder: "출처 또는 메모 (선택)", className: "import-source", maxLength: 300 });
+  const fileInput = el("input", { type: "file", accept: ".txt,text/plain", className: "import-file" });
+  const bodyInput = el("textarea", { placeholder: "여기에 경전 본문을 붙여넣으세요. 빈 줄로 문단을 나누면 읽기 화면에서도 문단별로 표시됩니다.", className: "import-body", rows: 12 });
+  const actions = el("div", { className: "import-actions" });
+  const cancel = el("button", { type: "button", textContent: "취소" });
+  const save = el("button", { type: "button", textContent: "저장하고 읽기" });
+  cancel.onclick = showList;
+  fileInput.onchange = async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    try {
+      bodyInput.value = await file.text();
+      if (!titleInput.value) titleInput.value = file.name.replace(/\.txt$/i, "");
+    } catch {
+      alert("파일을 읽지 못했습니다. 텍스트를 직접 복사해 붙여넣어 주세요.");
+    }
+  };
+  save.onclick = () => {
+    const title = titleInput.value.trim();
+    const raw = bodyInput.value.trim();
+    if (!title || !raw) {
+      alert("경전 제목과 본문을 입력해 주세요.");
+      return;
+    }
+    const paragraphs = raw.split(/\n\s*\n+/).map((part) => part.trim()).filter(Boolean).map((ko) => ({ ko }));
+    const added = store.get("mySutras", []);
+    const s = {
+      id: "my-" + Date.now(),
+      group: "내 경전",
+      title,
+      subtitle: paragraphs.length + "개 문단",
+      source: sourceInput.value.trim() || "사용자가 직접 추가한 경전입니다.",
+      paragraphs
+    };
+    added.push(s);
+    store.set("mySutras", added);
+    sutras.push(s);
+    openSutra(s.id);
+  };
+  actions.append(cancel, save);
+  panel.append(titleInput, sourceInput, fileInput, bodyInput, actions);
+  app.replaceChildren(panel);
+  titleInput.focus();
 }
 
 function itemButton(s, cls = "") {
@@ -118,7 +175,7 @@ $("theme").onclick = () => {
 
 applySettings();
 fetch("data/sutras.json").then((r) => r.json()).then((d) => {
-  sutras = d;
+  sutras = d.concat(store.get("mySutras", []));
   const hash = location.hash.slice(1);
   hash && sutras.some((s) => s.id === hash) ? openSutra(hash) : showList();
 });
