@@ -15,7 +15,7 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
   border-radius:14px; background:var(--card); color:var(--fg); font-size:17px; }
 .item small { display:block; margin-top:4px; color:var(--muted); font-size:13px; }
 .note { margin-top:32px; padding:12px; font-size:13px; color:var(--muted); border-top:1px solid var(--line); }
-.text { font-size:var(--fs); line-height:1.95; word-break:keep-all; }
+.text { font-size:var(--fs); line-height:1.7; word-break:keep-all; }
 .text p { margin:0 0 1.1em; white-space:pre-line; }
 .text .orig { color:var(--muted); font-size:.85em; margin-top:-.6em; }
 .resume { border-color:var(--accent); }
