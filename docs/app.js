@@ -21,6 +21,26 @@ function el(tag, props = {}, children = []) {
   return e;
 }
 
+function applyReadingMode(resetPosition = false) {
+  const mode = store.get("readingMode", "scroll");
+  const pageMode = mode === "page";
+  const app = $("app");
+  app.classList.toggle("page-mode", pageMode);
+  $("page-controls").hidden = !pageMode;
+  document.querySelectorAll("#reading-mode-menu [data-mode]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  });
+  if (resetPosition) {
+    if (pageMode) app.scrollLeft = 0;
+    else window.scrollTo(0, 0);
+  }
+}
+function movePage(direction) {
+  const app = $("app");
+  const step = app.clientWidth;
+  app.scrollBy({ left: direction * step, behavior: "smooth" });
+}
+
 function showList() {
   if (current) store.set("scroll:" + current.id, window.scrollY);
   current = null;
@@ -29,6 +49,10 @@ function showList() {
   $("back").hidden = true;
   $("tools").hidden = true;
   $("font-tools").hidden = true;
+  $("reading-mode-menu").hidden = true;
+  $("reading-options").setAttribute("aria-expanded", "false");
+  $("page-controls").hidden = true;
+  $("app").classList.remove("page-mode");
   const app = $("app");
   app.replaceChildren();
 
@@ -194,13 +218,19 @@ function openSutra(id) {
   $("back").hidden = false;
   $("tools").hidden = false;
   $("font-tools").hidden = false;
+  $("reading-mode-menu").hidden = true;
+  $("reading-options").setAttribute("aria-expanded", "false");
   const box = el("article", { className: "text" });
   s.paragraphs.forEach((p) => {
     box.append(el("p", { textContent: p.ko }));
     if (p.orig) box.append(el("p", { className: "orig", textContent: p.orig }));
   });
-  $("app").replaceChildren(box, el("div", { className: "note", textContent: s.source || "" }));
-  window.scrollTo(0, store.get("scroll:" + id, 0));
+  if (s.source) box.append(el("div", { className: "note", textContent: s.source }));
+  $("app").replaceChildren(box);
+  applyReadingMode(true);
+  if (store.get("readingMode", "scroll") === "scroll") {
+    window.scrollTo(0, store.get("scroll:" + id, 0));
+  }
 }
 
 
@@ -215,7 +245,7 @@ document.addEventListener("touchstart", (event) => {
 }, { passive: true });
 
 document.addEventListener("touchend", (event) => {
-  if (!current || !swipeStart || event.changedTouches.length !== 1) {
+  if (!current || $("app").classList.contains("page-mode") || !swipeStart || event.changedTouches.length !== 1) {
     swipeStart = null;
     return;
   }
@@ -232,16 +262,38 @@ document.addEventListener("touchend", (event) => {
 
 let saveTimer;
 window.addEventListener("scroll", () => {
-  if (!current) return;
+  if (!current || store.get("readingMode", "scroll") !== "scroll") return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => store.set("scroll:" + current.id, window.scrollY), 300);
 });
 
 $("back").onclick = showList;
+$("reading-options").onclick = () => {
+  const menu = $("reading-mode-menu");
+  menu.hidden = !menu.hidden;
+  $("reading-options").setAttribute("aria-expanded", String(!menu.hidden));
+};
+$("reading-mode-menu").querySelectorAll("[data-mode]").forEach((button) => {
+  button.onclick = () => {
+    const oldMode = store.get("readingMode", "scroll");
+    const nextMode = button.dataset.mode;
+    if (oldMode === "scroll" && current) store.set("scroll:" + current.id, window.scrollY);
+    store.set("readingMode", nextMode);
+    $("reading-mode-menu").hidden = true;
+    $("reading-options").setAttribute("aria-expanded", "false");
+    applyReadingMode(true);
+  };
+});
+$("page-prev").onclick = () => movePage(-1);
+$("page-next").onclick = () => movePage(1);
 $("restart-reading").onclick = () => {
   if (!current) return;
   store.set("scroll:" + current.id, 0);
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (store.get("readingMode", "scroll") === "page") {
+    $("app").scrollTo({ left: 0, behavior: "smooth" });
+  } else {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 };
 $("bigger").onclick = () => { store.set("fs", Math.min(36, store.get("fs", 20) + 2)); applySettings(); };
 $("smaller").onclick = () => { store.set("fs", Math.max(14, store.get("fs", 20) - 2)); applySettings(); };
