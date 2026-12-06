@@ -32,12 +32,11 @@ function showList() {
   const app = $("app");
   app.replaceChildren();
 
-  const addButton = el("button", { className: "add-sutra", textContent: "＋ 내 경전 추가하기" });
-  addButton.onclick = showImportForm;
-  app.append(addButton);
-
   const last = store.get("last", null);
   const lastSutra = sutras.find((s) => s.id === last);
+  const homeActions = el("div", { className: "home-actions" });
+  const addButton = el("button", { className: "add-sutra", textContent: "＋ 내 경전 추가하기", type: "button" });
+  addButton.onclick = showImportForm;
   const homeRestart = el("button", {
     className: "home-restart restart-icon",
     textContent: "↻",
@@ -51,7 +50,8 @@ function showList() {
     store.set("scroll:" + lastSutra.id, 0);
     openSutra(lastSutra.id);
   };
-  app.append(homeRestart);
+  homeActions.append(addButton, homeRestart);
+  app.append(homeActions);
   if (lastSutra) {
     app.append(el("div", { className: "group", textContent: "이어 읽기" }));
     app.append(itemButton(lastSutra, "resume"));
