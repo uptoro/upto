@@ -44,6 +44,8 @@ function movePage(direction) {
 function showList() {
   if (current) store.set("scroll:" + current.id, window.scrollY);
   current = null;
+  $("reader-back").hidden = true;
+  document.body.classList.remove("reading-open");
   history.replaceState(null, "", "#");
   $("title").textContent = "경전 읽기";
   $("back").hidden = true;
@@ -285,6 +287,8 @@ function openSutra(id) {
   const s = sutras.find((x) => x.id === id);
   if (!s) return;
   current = s;
+  $("reader-back").hidden = false;
+  document.body.classList.add("reading-open");
   store.set("last", id);
   history.replaceState(null, "", "#" + id);
   $("title").textContent = s.title;
@@ -348,6 +352,7 @@ window.addEventListener("scroll", () => {
 });
 
 $("back").onclick = showList;
+$("reader-back").onclick = showList;
 $("reading-options").onclick = () => {
   const menu = $("reading-mode-menu");
   menu.hidden = !menu.hidden;
