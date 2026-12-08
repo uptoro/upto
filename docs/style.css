@@ -145,3 +145,10 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 
 /* 앱 버전 표시 */
 #app-version { position:fixed; left:12px; bottom:calc(env(safe-area-inset-bottom) + 8px); z-index:10; padding:3px 6px; border-radius:6px; background:color-mix(in srgb, var(--bg) 82%, transparent); color:var(--muted); font-family:-apple-system,sans-serif; font-size: 9px; line-height:1.2; opacity:.72; pointer-events:none; }
+
+
+/* 읽기 화면 하단의 확실한 목록 복귀 버튼 */
+#reader-back { position:fixed; left:16px; bottom:calc(env(safe-area-inset-bottom) + 14px); z-index:20; min-height:46px; padding:0 17px; border:1px solid var(--accent); border-radius:24px; background:var(--card); color:var(--accent); box-shadow:0 3px 14px rgba(0,0,0,.16); font-size:15px; font-weight:600; }
+#reader-back[hidden] { display:none; }
+body.reading-open #app { padding-bottom:calc(env(safe-area-inset-bottom) + 112px); }
+body.reading-open #app-version { left:auto; right:12px; }
