@@ -11,9 +11,9 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 #bar button { font-size:18px; min-width:40px; min-height:44px; padding:0 4px; flex:none; border:0; background:none; color:var(--accent); }
 #app { max-width:720px; margin:0 auto; padding:16px 20px calc(env(safe-area-inset-bottom) + 60px); }
 .group { margin:24px 0 8px; font-size:14px; color:var(--muted); }
-.item { display:block; width:100%; text-align:left; margin:8px 0; padding:16px; border:1px solid var(--line);
+.item { display:block; width:100%; text-align:left; margin:5px 0; padding:11px 14px; border:1px solid var(--line);
   border-radius:14px; background:var(--card); color:var(--fg); font-size:17px; }
-.item small { display:block; margin-top:4px; color:var(--muted); font-size:13px; }
+.item small { display:block; margin-top:2px; color:var(--muted); font-size:13px; }
 .note { margin-top:32px; padding:12px; font-size:13px; color:var(--muted); border-top:1px solid var(--line); }
 .text { padding-top:14px; font-size:var(--fs); line-height:1.7; word-break:keep-all; }
 .text p { margin:0 0 1.1em; white-space:pre-line; }
@@ -65,13 +65,13 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
   flex:1;
   width:auto;
   min-width:0;
-  margin:8px 0;
+  margin:5px 0;
 }
 .sutra-more {
   flex:none;
   width:42px;
-  height:48px;
-  margin:8px 0;
+  height:42px;
+  margin:5px 0;
   border:1px solid var(--line);
   border-radius:12px;
   background:var(--card);
