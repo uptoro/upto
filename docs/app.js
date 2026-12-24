@@ -67,13 +67,11 @@ function showList() {
     className: "home-restart restart-icon",
     textContent: "↻",
     type: "button",
-    title: "마지막 경전을 처음부터 읽기",
-    "aria-label": "마지막 경전을 처음부터 읽기"
+    title: "앱 새로고침",
+    "aria-label": "앱 새로고침"
   });
   homeRestart.onclick = () => {
-    if (!lastSutra) return;
-    store.set("scroll:" + lastSutra.id, 0);
-    openSutra(lastSutra.id);
+    window.location.reload();
   };
   const homeOptions = el("button", {
     className: "home-options",
