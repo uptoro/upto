@@ -383,15 +383,21 @@ $("reading-mode-menu").querySelectorAll("[data-mode]").forEach((button) => {
 });
 $("page-prev").onclick = () => movePage(-1);
 $("page-next").onclick = () => movePage(1);
-$("restart-reading").onclick = () => {
+$("restart-reading").addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
   if (!current) return;
+
+  // 읽기 중인 경전은 유지하고, 저장된 이어읽기 위치만 0으로 초기화한다.
   store.set("scroll:" + current.id, 0);
   if (store.get("readingMode", "scroll") === "page") {
-    $("app").scrollTo({ left: 0, behavior: "smooth" });
+    $("app").scrollTo({ left: 0, behavior: "auto" });
   } else {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: "auto" });
   }
-};
+}, { passive: false });
 $("bigger").onclick = () => { store.set("fs", Math.min(36, store.get("fs", 20) + 2)); applySettings(); };
 $("smaller").onclick = () => { store.set("fs", Math.max(14, store.get("fs", 20) - 2)); applySettings(); };
 $("theme").onclick = () => {
