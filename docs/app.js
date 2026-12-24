@@ -41,6 +41,22 @@ function movePage(direction) {
   app.scrollBy({ left: direction * step, behavior: "smooth" });
 }
 
+async function refreshList() {
+  // 현재 경전 화면이나 URL 해시를 유지하지 않고 홈 목록으로 돌아간 뒤
+  // 최신 기본 경전 목록을 다시 받아온다. 사용자가 추가한 경전은 보존한다.
+  history.replaceState(null, "", location.pathname + location.search);
+  showList();
+  try {
+    const response = await fetch("data/sutras.json?refresh=" + Date.now(), { cache: "no-store" });
+    if (!response.ok) throw new Error("경전 목록을 불러오지 못했습니다.");
+    const latest = await response.json();
+    sutras = latest.concat(store.get("mySutras", []));
+    showList();
+  } catch (error) {
+    console.warn("경전 목록 새로고침 실패:", error);
+  }
+}
+
 function showList() {
   if (current) store.set("scroll:" + current.id, window.scrollY);
   current = null;
@@ -70,9 +86,7 @@ function showList() {
     title: "앱 새로고침",
     "aria-label": "앱 새로고침"
   });
-  homeRestart.onclick = () => {
-    window.location.reload();
-  };
+  homeRestart.onclick = refreshList;
   const homeOptions = el("button", {
     className: "home-options",
     textContent: "옵션",
@@ -369,15 +383,7 @@ $("reading-mode-menu").querySelectorAll("[data-mode]").forEach((button) => {
 });
 $("page-prev").onclick = () => movePage(-1);
 $("page-next").onclick = () => movePage(1);
-$("restart-reading").onclick = () => {
-  if (!current) return;
-  store.set("scroll:" + current.id, 0);
-  if (store.get("readingMode", "scroll") === "page") {
-    $("app").scrollTo({ left: 0, behavior: "smooth" });
-  } else {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-};
+$("restart-reading").onclick = refreshList;
 $("bigger").onclick = () => { store.set("fs", Math.min(36, store.get("fs", 20) + 2)); applySettings(); };
 $("smaller").onclick = () => { store.set("fs", Math.max(14, store.get("fs", 20) - 2)); applySettings(); };
 $("theme").onclick = () => {
