@@ -383,7 +383,15 @@ $("reading-mode-menu").querySelectorAll("[data-mode]").forEach((button) => {
 });
 $("page-prev").onclick = () => movePage(-1);
 $("page-next").onclick = () => movePage(1);
-$("restart-reading").onclick = refreshList;
+$("restart-reading").onclick = () => {
+  if (!current) return;
+  store.set("scroll:" + current.id, 0);
+  if (store.get("readingMode", "scroll") === "page") {
+    $("app").scrollTo({ left: 0, behavior: "smooth" });
+  } else {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+};
 $("bigger").onclick = () => { store.set("fs", Math.min(36, store.get("fs", 20) + 2)); applySettings(); };
 $("smaller").onclick = () => { store.set("fs", Math.max(14, store.get("fs", 20) - 2)); applySettings(); };
 $("theme").onclick = () => {
