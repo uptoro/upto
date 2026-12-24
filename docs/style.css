@@ -152,3 +152,15 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 #reader-back[hidden] { display:none; }
 body.reading-open #app { padding-bottom:calc(env(safe-area-inset-bottom) + 112px); }
 body.reading-open #app-version { left:auto; right:12px; }
+
+
+/* 아이폰 읽기 도구: 가로 스크롤로 버튼과 옵션 메뉴가 잘리는 현상 방지 */
+#font-tools {
+  width:100%;
+  max-width:100%;
+  flex-wrap:wrap;
+  justify-content:center;
+  overflow:visible;
+}
+#font-tools > * { flex-shrink:0; }
+#app:not(.page-mode) .text { font-size:var(--fs, 20px); }
