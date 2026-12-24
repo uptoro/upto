@@ -112,7 +112,7 @@ body { font-family:-apple-system,"Apple SD Gothic Neo","Noto Serif KR",serif; -w
 #font-tools > * { flex-shrink:0; }
 #app { position:relative; padding-top:22px; }
 #reading-options { min-width:48px; min-height:40px; padding:0 10px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--accent); font-size:14px; }
-#reading-mode-menu { position:absolute; z-index:8; top:calc(100% + 5px); right:54px; display:flex; flex-direction:column; min-width:132px; padding:5px; border:1px solid var(--line); border-radius:12px; background:var(--card); box-shadow:0 5px 18px rgba(0,0,0,.16); }
+#reading-mode-menu { position:fixed; z-index:30; top:calc(env(safe-area-inset-top) + 116px); right:12px; display:flex; flex-direction:column; min-width:132px; padding:5px; border:1px solid var(--line); border-radius:12px; background:var(--card); box-shadow:0 5px 18px rgba(0,0,0,.16); }
 #reading-mode-menu[hidden] { display:none; }
 #reading-mode-menu button { width:100%; min-height:42px; border:0; border-radius:8px; background:transparent; color:var(--fg); font-size:14px; text-align:left; }
 #reading-mode-menu button[aria-pressed="true"] { background:var(--line); color:var(--accent); font-weight:700; }
