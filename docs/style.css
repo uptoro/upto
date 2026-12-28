@@ -215,3 +215,21 @@ button:not(:disabled):active { opacity:.84; }
 .passage-hit mark { background:#ffe298; color:#392d12; border-radius:3px; }
 ::highlight(passage) { background-color:#ffe298; color:#392d12; }
 .more-hits { text-align:center; color:var(--accent); }
+
+/* V67 */
+#bar #reader-toc { font-size:14px; font-weight:650; border-radius:16px; width:50px; }
+.toc-meta { font-size:13px; line-height:1.45; margin:0 0 8px; overflow-wrap:anywhere; }
+.toc-form { display:flex; align-items:center; gap:6px; margin-bottom:10px; }
+.toc-form span { flex:1; color:var(--accent); font-size:13px; font-weight:650; }
+.toc-form input { width:74px; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:14px; padding:6px; font-size:16px; min-height:42px; text-align:center; }
+.toc-form button,.toc-orig { border:0; border-radius:14px; min-height:42px; min-width:44px; font-size:13px; font-weight:650; background:var(--accent); color:var(--bg); }
+.toc-list { position:relative; max-height:48vh; max-height:48dvh; overflow:auto; overscroll-behavior:contain; border:1px solid var(--line); border-radius:18px; }
+.toc-line { display:flex; align-items:center; gap:4px; padding-right:6px; }
+.toc-line + .toc-line { border-top:1px solid var(--line); }
+.toc-current,.text .toc-target { background:var(--accent-soft); }
+.toc-main { min-width:0; flex:1; text-align:left; border:none; background:transparent; padding:7px 10px; font-size:14px; line-height:1.4; }
+.toc-main small { display:block; font-weight:650; color:var(--accent); overflow-wrap:anywhere; }
+.toc-main[aria-current] small::before { content:"현재 · "; }
+.toc-main span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.toc-orig { background:var(--bg); color:var(--accent); border:1px solid var(--line); }
+.toc-line button:focus-visible { outline-offset:-3px; }
