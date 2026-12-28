@@ -3,7 +3,7 @@
   "short_name": "경전읽기",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#f6f1e7",
-  "theme_color": "#f6f1e7",
+  "background_color": "#f5f3ed",
+  "theme_color": "#f5f3ed",
   "lang": "ko"
 }
