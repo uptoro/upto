@@ -202,3 +202,16 @@ button:not(:disabled):active { opacity:.84; }
   .library-tabs button { font-size:12px; }
   .tab-count { margin-left:2px; font-size:11px; }
 }
+
+/* V66 */
+.search-line { display:flex; gap:6px; align-items:stretch; }
+.search-line input { min-width:0; flex:1; margin:0; }
+.search-scope { max-width:39%; min-height:44px; padding:0 9px; font-size:14px; border:1px solid var(--line); border-radius:18px; color:var(--accent); background:var(--card); }
+.match-count { font-size:13px; color:var(--accent); margin:7px 3px 9px; font-weight:650; }
+.passage-results:not(:empty) { border:1px solid var(--line); border-radius:18px; background:var(--card); }
+.passage-hit { display:block; width:100%; text-align:left; border:0; background:transparent; font-size:14px; line-height:1.5; padding:9px 12px; overflow-wrap:anywhere; }
+.passage-hit + .passage-hit { border-top:1px solid var(--line); }
+.passage-hit small { display:block; font-size:12px; color:var(--accent); font-weight:650; margin-bottom:2px; }
+.passage-hit mark { background:#ffe298; color:#392d12; border-radius:3px; }
+::highlight(passage) { background-color:#ffe298; color:#392d12; }
+.more-hits { text-align:center; color:var(--accent); }
