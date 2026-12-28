@@ -424,6 +424,7 @@ function showList() {
   const filterNames = [["all","전체"],["recent","최근 읽기"],["favorites","즐겨찾기"],["personal","내 경전"]];
   for (const [id,label] of filterNames) {
     const btn = el("button", { type: "button", textContent: label, "aria-pressed": String(libraryTab === id) });
+    if (id === "recent" || id === "favorites") btn.append(el("span",{id:"count-"+id,className:"tab-count"}));
     btn.onclick = () => {
       libraryTab = id;
       [...tabs.children].forEach((b,i) => b.setAttribute("aria-pressed", String(filterNames[i][0] === id)));
@@ -433,7 +434,7 @@ function showList() {
   }
   const results = el("section", { id: "library-results" });
   search.oninput = () => { libraryQuery = search.value; renderLibrary(results); };
-  app.append(intro, actions, search, tabs, results);
+  app.append(intro, actions, el("div",{id:"home-resume"}), search, tabs, results);
   renderLibrary(results);
   window.scrollTo(0, 0);
 }
@@ -442,11 +443,45 @@ function filterSutra(s, query) {
   return (s.title + " " + (s.subtitle || "") + " " + (s.source || "") + " " +
     s.paragraphs.map(p => (p.ko || "") + " " + (p.orig || "")).join(" ")).toLocaleLowerCase().includes(query);
 }
+function homeState(items, recent, liked) {
+  const byId = new Map(items.map(s => [s.id,s]));
+  const available = [...new Set(recent)].filter(id => byId.has(id));
+  return { last:byId.get(available[0]), recent:available.length,
+    favorites:[...new Set(liked)].filter(id => byId.has(id)).length };
+}
+function updateHome(q, recent, liked) {
+  const home = homeState(sutras, recent, liked);
+  const slot = $("home-resume");
+  slot.replaceChildren();
+  for (const id of ["recent","favorites"]) {
+    const count = $("count-"+id);
+    count.textContent = String(home[id]);
+    count.hidden = !home[id];
+  }
+  if (!home.last || q || libraryTab !== "all") return;
+  const last = home.last;
+  const value = store.get(POSITION_PREFIX+last.id,null)?.progress;
+  const hasProgress = Number.isFinite(value);
+  const pct = hasProgress ? Math.round(clamp(value,1)*100) : 0;
+  const resume = el("button",{className:"home-resume",type:"button"},[
+    el("span",{textContent:"이어 읽기"}),
+    el("strong",{textContent:last.title}),
+    el("span",{textContent:hasProgress ? pct+"%" : ""}),
+    el("span",{"aria-hidden":"true",textContent:"›"})
+  ]);
+  resume.onclick = () => openSutra(last.id);
+  slot.append(resume);
+}
+function bulkCollapse(previous, keys, collapse) {
+  const active = new Set(keys);
+  return [...new Set([...previous.filter(k=>!active.has(k)), ...(collapse ? keys : [])])];
+}
 function renderLibrary(container = $("library-results")) {
   if (!container) return;
   container.replaceChildren();
   const q = libraryQuery.trim().toLocaleLowerCase();
   const recents = recentIds(), fav = favorites();
+  updateHome(q,recents,fav);
   const folders = store.get("myFolders", []);
   let list = sutras.filter(s => filterSutra(s, q));
   if (libraryTab === "recent") list = list.filter(s => recents.includes(s.id));
@@ -459,20 +494,29 @@ function renderLibrary(container = $("library-results")) {
   [["default","기본 순서"],["title","제목순"],["recent","최근 읽은 순"],["new","최근 추가순"]].forEach(([value,textContent]) => sort.append(el("option", { value,textContent })));
   sort.value = librarySort;
   sort.onchange = () => { librarySort = sort.value; store.set("librarySort", librarySort); renderLibrary(container); };
-  container.append(el("div", { className: "library-sort" }, [el("span", { textContent: list.length + "편" }),sort]));
-  if (libraryTab === "all" && !q) {
-    const last = sutras.find(s => s.id === store.get("last",null));
-    if (last) container.append(el("section", { className: "continue-card" }, [
-      el("div", { className: "group", textContent: "이어 읽기" }), itemButton(last, "resume")
-    ]));
-  }
+  const toolbar = el("div", { className:"library-sort" }, [el("span", { textContent:list.length+"편" }),sort]);
+  container.append(toolbar);
+  const groups = new Map();
+  const toggleAll = el("button",{type:"button",className:"toggle-groups"});
+  const anyOpen = () => [...groups.values()].some(d=>d.open);
+  const syncToggle = () => { toggleAll.textContent = anyOpen() ? "모두 접기" : "모두 펼치기"; };
+  toggleAll.onclick = () => {
+    const collapse = anyOpen();
+    for (const details of groups.values()) details.open = !collapse;
+    syncToggle();
+    store.set("collapsedGroups",bulkCollapse(store.get("collapsedGroups",[]),[...groups.keys()],collapse));
+  };
   function group(label, entries, folder = null) {
     const details = el("details", { className:"library-group", open: true });
     const key = folder ? folder.id : label;
     if (!q && libraryTab === "all") details.open = !store.get("collapsedGroups", []).includes(key);
+    groups.set(key,details);
     details.ontoggle = () => {
       if (q || libraryTab !== "all" || !details.isConnected) return;
-      const collapsed = store.get("collapsedGroups", []).filter(x => x !== key);
+      syncToggle();
+      const saved = store.get("collapsedGroups", []);
+      if (saved.includes(key) === !details.open) return;
+      const collapsed = saved.filter(x => x !== key);
       if (!details.open) collapsed.push(key);
       store.set("collapsedGroups", collapsed);
     };
@@ -489,7 +533,7 @@ function renderLibrary(container = $("library-results")) {
   }
   if (q || libraryTab === "favorites" || libraryTab === "recent") {
     if (list.length) container.append(el("div",{className:"group-content"},list.map(s=>itemButton(s))));
-    else container.append(el("div",{className:"empty",textContent:q ? "검색 결과가 없습니다." : "아직 표시할 경전이 없습니다."}));
+    else container.append(el("div",{className:"empty",textContent:q ? "검색 결과가 없습니다." : libraryTab === "favorites" ? "경전 제목 옆의 ☆을 누르면 여기에 모입니다." : "경전을 열면 여기에 최근 읽은 순서로 표시됩니다."}));
     return;
   }
   const builtIn = new Map();
@@ -503,6 +547,10 @@ function renderLibrary(container = $("library-results")) {
   const unfiled = personal.filter(s=>!s.folderId || !folders.some(f=>f.id===s.folderId));
   if (unfiled.length || libraryTab === "personal") group("내 경전",unfiled);
   folders.forEach(f=>group(f.name, personal.filter(s=>s.folderId===f.id),f));
+  if (libraryTab === "all" && groups.size > 1) {
+    syncToggle();
+    toolbar.insertBefore(toggleAll,sort);
+  }
 }
 function renameFolder(folder) {
   const name = prompt("폴더 이름을 입력해 주세요.",folder.name)?.trim();

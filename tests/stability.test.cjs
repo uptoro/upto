@@ -23,7 +23,6 @@ function appContext(fetchImpl) {
   const boundary=appSource.indexOf("let swipeStart = null;");
   assert.ok(boundary>0,"update test boot boundary if app entry point changes");
   vm.runInContext(appSource.slice(0,boundary),ctx);
-  ctx.el=el;
   ctx.data=data;
   return {ctx,el,run:code=>vm.runInContext(code,ctx)};
 }
@@ -270,4 +269,34 @@ test("incomplete install rolls back only the candidate release",async()=>{
   await assert.rejects(h.lifecycle("install"),/Incomplete scripture/);
   assert.equal(h.maps.has(h.cacheName),false);
   assert.equal((await (await old.match("data/sutras.json")).json()).length,data.length);
+});
+test("resume skips missing titles and counts unique available IDs including personal texts",()=>{
+  const {run}=appContext();
+  const state=run('homeState([data[0],{id:"my-one"}],["gone","my-one","my-one",data[0].id],["missing",data[0].id,data[0].id])');
+  assert.equal(state.last.id,"my-one");
+  assert.equal(state.recent,2);
+  assert.equal(state.favorites,1);
+  assert.equal(run('homeState(data,[],[]).last'),undefined);
+});
+test("bulk folding preserves unrelated keys and supports mixed state",()=>{
+  const {run}=appContext();
+  assert.deepEqual([...run('bulkCollapse(["old","a"],["a","folder"],true)')],["old","a","folder"]);
+  assert.deepEqual([...run('bulkCollapse(["old","a"],["a","folder"],false)')],["old"]);
+});
+test("resume opens stored ID and hides during search or tab filtering",()=>{
+  const {run,ctx}=appContext();
+  const nodes={};
+  ctx.document.getElementById=id=>nodes[id]??={replaceChildren(){this.button=null},append(b){this.button=b}};
+  ctx.document.createElement=()=>({children:[],setAttribute(){},append(v){this.children.push(v)}});
+  run('sutras=data;store.set(POSITION_PREFIX+data[0].id,{progress:0.43});openSutra=id=>messages.push(id);updateHome("",[data[0].id],[])');
+  ctx.messages=[];
+  const slot=nodes["home-resume"];
+  assert.equal(slot.button.children[2].textContent,"43%");
+  slot.button.onclick();
+  assert.equal(ctx.messages[0],data[0].id);
+  run('updateHome("검색",[data[0].id],[])');
+  assert.equal(slot.button,null);
+  run('libraryTab="favorites";updateHome("",[data[0].id],[data[0].id])');
+  assert.equal(slot.button,null);
+  assert.equal(nodes["count-favorites"].textContent,"1");
 });
