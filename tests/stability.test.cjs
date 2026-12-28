@@ -300,3 +300,40 @@ test("resume opens stored ID and hides during search or tab filtering",()=>{
   assert.equal(slot.button,null);
   assert.equal(nodes["count-favorites"].textContent,"1");
 });
+function searchFixture(){
+  const harness=appContext();
+  harness.ctx.books=[{id:"one",title:"마음",subtitle:"연습",source:"마음 출처",paragraphs:[
+    {ko:"첫 문단"},{ko:"마음과 마음",orig:"心心"},{ko:"🌱마음 [.*]"}]},
+    {id:"my-two",title:"기록",paragraphs:[{ko:"마음"}]}];
+  return harness.run;
+}
+test("scope filters and library totals include personal texts",()=>{
+  const run=searchFixture();
+  assert.equal(run('findPassages(books,"마음","all").count'),6);
+  assert.equal(run('findPassages(books,"마음","ko").books'),2);
+  assert.equal(run('findPassages(books,"마음","title").count'),1);
+  assert.equal(run('findPassages(books,"心","ko").count'),0);
+  assert.equal(run('findPassages(books,"연습","title").count'),1);
+});
+test("exact offsets survive missing originals and repeated matches",()=>{
+  const run=searchFixture();
+  assert.equal(run('findPassages(books,"마음","ko").hits[1].offset'),4);
+  assert.equal(run('findPassages(books,"心","orig").hits[1].block'),2);
+  assert.equal(run('findPassages(books,"心","orig").hits[1].offset'),1);
+  assert.equal(run('findPassages(books,"마음","ko").hits[2].offset'),2);
+  assert.equal(run('findPassages(books,"출처","all").hits[0].block'),4);
+});
+test("literal symbols, blank queries and reader scope",()=>{
+  const run=searchFixture();
+  assert.equal(run('findPassages(books,"[.*]","all").count'),1);
+  assert.equal(run('findPassages(books," ","all").count'),0);
+  assert.equal(run('findPassages(books,"연습","all",true).count'),0);
+  assert.equal(run('findPassages(books,"마음","all",true).count'),5);
+});
+test("more results can reach beyond 100 with accurate totals",()=>{
+  const run=searchFixture();
+  run('books[0].paragraphs=[{ko:"심".repeat(125)}]');
+  assert.equal(run('findPassages(books,"심","ko").hits.length'),40);
+  assert.equal(run('findPassages(books,"심","ko").count'),125);
+  assert.equal(run('findPassages(books,"심","ko",true,160).hits[124].offset'),124);
+});

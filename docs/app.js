@@ -384,6 +384,7 @@ async function refreshList() {
 }
 
 function showList() {
+  globalThis.CSS?.highlights?.delete("passage");
   flushPosition();
   if (layoutFrame !== null) cancelAnimationFrame(layoutFrame);
   layoutFrame = null;
@@ -419,7 +420,7 @@ function showList() {
   const refresh = el("button", { className: "home-restart", textContent: "↻", type: "button", title: "최신 경전 불러오기", "aria-label": "최신 경전 불러오기" });
   refresh.onclick = refreshList;
   actions.append(addButton, folderCreate, homeOptions, refresh);
-  const search = el("input", { type: "search", className: "library-search", placeholder: "경전 제목 · 본문 검색", value: libraryQuery, "aria-label": "서재 검색" });
+  const search = el("input", { type: "search", className: "library-search", placeholder: "단어 또는 구절 검색", value: libraryQuery, "aria-label": "서재 검색" });
   const tabs = el("nav", { className: "library-tabs", "aria-label": "서재 분류" });
   const filterNames = [["all","전체"],["recent","최근 읽기"],["favorites","즐겨찾기"],["personal","내 경전"]];
   for (const [id,label] of filterNames) {
@@ -433,15 +434,108 @@ function showList() {
     tabs.append(btn);
   }
   const results = el("section", { id: "library-results" });
+  const scope = scopePicker(libraryScope,value=>{
+    libraryScope=value;
+    renderLibrary(results);
+    search.focus();
+  });
   search.oninput = () => { libraryQuery = search.value; renderLibrary(results); };
-  app.append(intro, actions, el("div",{id:"home-resume"}), search, tabs, results);
+  app.append(intro, actions, el("div",{id:"home-resume"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
   renderLibrary(results);
   window.scrollTo(0, 0);
 }
-function filterSutra(s, query) {
-  if (!query) return true;
-  return (s.title + " " + (s.subtitle || "") + " " + (s.source || "") + " " +
-    s.paragraphs.map(p => (p.ko || "") + " " + (p.orig || "")).join(" ")).toLocaleLowerCase().includes(query);
+let libraryScope = "all";
+function scopePicker(value, change, reader=false) {
+  const select=el("select",{className:"search-scope","aria-label":"검색 범위"});
+  for(const [key,label] of [["all","전체"],["title","제목"],["ko","한글 풀이"],["orig","한문 원문"]]) {
+    if(reader && key==="title") continue;
+    select.append(el("option",{value:key,textContent:label}));
+  }
+  select.value=value;
+  select.onchange=()=>change(select.value);
+  return select;
+}
+// Mirror openSutra's block order, including paragraphs with no original.
+function* searchFields(s,scope,reader) {
+  if(!reader && (scope==="all" || scope==="title")) {
+    yield [s.title,"제목",null];
+    if(s.subtitle) yield [s.subtitle,"부제",null];
+  }
+  let block=0;
+  for(let i=0;i<s.paragraphs.length;i++) {
+    const p=s.paragraphs[i];
+    if(scope==="all" || scope==="ko") yield [p.ko,"한글 풀이 · "+(i+1)+"문단",block];
+    block++;
+    if(p.orig) {
+      if(scope==="all" || scope==="orig") yield [p.orig,"한문 원문 · "+(i+1)+"문단",block];
+      block++;
+    }
+  }
+  if(scope==="all" && s.source) yield [s.source,"출처",block];
+}
+function findPassages(items,query,scope,reader=false,limit=40) {
+  const hits=[];
+  let count=0,books=0;
+  if(!query.trim()) return {hits,count,books};
+  const literal=query.trim().replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,"\\$&");
+  const pattern=new RegExp(literal,"giu");
+  for(const s of items) {
+    const before=count;
+    for(const [text,label,block] of searchFields(s,scope,reader)) {
+      for(const match of text.matchAll(pattern)) {
+        count++;
+        if(hits.length<limit) hits.push({id:s.id,title:s.title,text,label,block,offset:match.index,length:match[0].length});
+      }
+    }
+    if(count>before) books++;
+  }
+  return {hits,count,books};
+}
+function highlightPassage(hit) {
+  const node=positionBlocks()[hit.block]?.firstChild;
+  if(!node || node.nodeType!==3 || hit.offset+hit.length>node.length) return;
+  const range=document.createRange();
+  range.setStart(node,hit.offset);
+  range.setEnd(node,hit.offset+hit.length);
+  if(globalThis.CSS?.highlights && globalThis.Highlight) {
+    CSS.highlights.set("passage",new Highlight(range));
+  } else {
+    const selection=window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+}
+function renderMatches(container,items,query,scope,reader=false) {
+  let limit=40;
+  const results=el("div",{className:"passage-results"});
+  const status=el("div",{className:"match-count",role:"status"});
+  const more=el("button",{className:"panel-button more-hits",type:"button"});
+  container.append(status,results,more);
+  function batch() {
+    const {hits,count,books}=findPassages(items,query,scope,reader,limit);
+    status.textContent=count ? (reader?"":books+"편 · ")+count+"건 일치" : "검색 결과가 없습니다.";
+    const start=results.childElementCount;
+    for(const hit of hits.slice(start)) {
+      const {text,offset,length,block}=hit;
+      const end=offset+length;
+      const button=el("button",{type:"button",className:"passage-hit"},[
+        el("small",{textContent:(reader?"":hit.title+" · ")+hit.label}),
+        (offset>24?"…":"")+text.slice(Math.max(0,offset-24),offset),
+        el("mark",{textContent:text.slice(offset,end)}),
+        text.slice(end,end+36)+(end+36<text.length?"…":"")
+      ]);
+      button.onclick=()=>{
+        if(!reader) openSutra(hit.id);
+        if(block!==null) jumpToAnchor({block,offset},hit);
+      };
+      results.append(button);
+    }
+    more.hidden=count<=hits.length;
+    more.textContent="결과 더 보기 ("+hits.length+"/"+count+")";
+    if(start) results.children[start]?.focus();
+  }
+  more.onclick=()=>{limit+=40;batch();};
+  batch();
 }
 function homeState(items, recent, liked) {
   const byId = new Map(items.map(s => [s.id,s]));
@@ -479,11 +573,11 @@ function bulkCollapse(previous, keys, collapse) {
 function renderLibrary(container = $("library-results")) {
   if (!container) return;
   container.replaceChildren();
-  const q = libraryQuery.trim().toLocaleLowerCase();
+  const q = libraryQuery.trim();
   const recents = recentIds(), fav = favorites();
   updateHome(q,recents,fav);
   const folders = store.get("myFolders", []);
-  let list = sutras.filter(s => filterSutra(s, q));
+  let list = sutras.slice();
   if (libraryTab === "recent") list = list.filter(s => recents.includes(s.id));
   if (libraryTab === "favorites") list = list.filter(s => fav.includes(s.id));
   if (libraryTab === "personal") list = list.filter(s => s.id.startsWith("my-"));
@@ -495,6 +589,12 @@ function renderLibrary(container = $("library-results")) {
   sort.value = librarySort;
   sort.onchange = () => { librarySort = sort.value; store.set("librarySort", librarySort); renderLibrary(container); };
   const toolbar = el("div", { className:"library-sort" }, [el("span", { textContent:list.length+"편" }),sort]);
+  if (q) {
+    toolbar.firstChild.textContent="검색 결과";
+    container.append(toolbar);
+    renderMatches(container,list,q,libraryScope);
+    return;
+  }
   container.append(toolbar);
   const groups = new Map();
   const toggleAll = el("button",{type:"button",className:"toggle-groups"});
@@ -980,43 +1080,30 @@ async function restoreBackup(file) {
     $("panel").close();libraryTab="personal";libraryQuery="";showList();toast(added+"편을 가져왔습니다.");
   } catch(e) {alert(e.message||"백업을 읽지 못했습니다.");}
 }
-function jumpToAnchor(anchor) {
+function jumpToAnchor(anchor,hit=null) {
   if (!current) return;
   const id=current.id;
   if ($("panel").open) $("panel").close();
   requestAnimationFrame(()=>{
     if(current?.id!==id) return;
     restorePosition({id,mode:"anchor",offset:0,anchor});
+    if(hit) highlightPassage(hit);
   });
 }
 function showReaderSearch() {
   if (!current) return;
   const box=el("div"), input=el("input",{type:"search",className:"panel-search",placeholder:"찾을 단어 또는 구절", "aria-label":"본문 검색어"});
   const result=el("div",{className:"search-results"});
+  let scope="all";
+  const picker=scopePicker(scope,value=>{scope=value;render();input.focus();},true);
   function render() {
     result.replaceChildren();
-    const q=input.value.trim().toLocaleLowerCase();
-    if(!q) {result.append(el("p",{className:"panel-hint",textContent:"한글 풀이와 한문 원문에서 검색합니다."}));return;}
-    let matches=0;
-    positionBlocks().forEach((block,i)=>{
-      const text=block.textContent,l=text.toLocaleLowerCase(),idx=l.indexOf(q);
-      if(idx<0) return;
-      let from=0,match;
-      while((match=l.indexOf(q,from))!==-1) {
-        matches++;
-        if(matches<=100) {
-          const snippet=(match>25?"…":"")+text.slice(Math.max(0,match-25),match+q.length+38)+(match+q.length+38<text.length?"…":"");
-          const b=el("button",{type:"button",className:"panel-button"},[snippet,el("small",{textContent:(block.classList.contains("orig")?"한문 원문":"본문")+" · "+(i+1)+"번째 구역"})]);
-          const offset=match;
-          b.onclick=()=>jumpToAnchor({block:i,offset});
-          result.append(b);
-        }
-        from=match+Math.max(1,q.length);
-      }
-    });
-    result.prepend(el("p",{className:"panel-hint",textContent:matches?(matches+"개 일치"+(matches>100?" · 처음 100개 표시":"")):"검색 결과가 없습니다."}));
+    if(input.value.trim()) renderMatches(result,[current],input.value,scope,true);
   }
-  input.oninput=render;box.append(input,result);render();openPanel("본문 검색",box);
+  input.oninput=render;
+  box.append(el("div",{className:"search-line"},[picker,input]),result);
+  openPanel("본문 검색",box);
+  input.focus();
 }
 function addBookmark() {
   if(!current) return;
