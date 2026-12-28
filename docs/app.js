@@ -21,8 +21,197 @@ function el(tag, props = {}, children = []) {
   return e;
 }
 
-function applyReadingMode(resetPosition = false) {
-  const mode = store.get("readingMode", "scroll");
+// A single logical text position per sutra, shared by both reading modes.
+const POSITION_PREFIX = "readingPosition:";
+let readingPosition = null;
+let saveTimer = null;
+let layoutFrame = null;
+let restoringPosition = false;
+
+function readingMode() {
+  return store.get("readingMode", "scroll") === "page" ? "page" : "scroll";
+}
+function positionBlocks() {
+  return $("app").querySelectorAll(".text > p, .text > .note");
+}
+function clamp(value, max) {
+  return Math.max(0, Math.min(Number(value) || 0, Math.max(0, max)));
+}
+function pageMax() {
+  const app = $("app");
+  return app.scrollWidth - app.clientWidth;
+}
+function pageOffset(left) {
+  const width = $("app").clientWidth || 1;
+  return clamp(Math.round(left / width) * width, pageMax());
+}
+function scrollMax() {
+  return document.documentElement.scrollHeight - window.innerHeight;
+}
+function readerTop() {
+  return Math.max(0, $("bar").getBoundingClientRect().bottom,
+    $("font-tools").getBoundingClientRect().bottom);
+}
+function updatePageHeight() {
+  // The toolbar wraps on narrow iPhones; use its real height, not a
+  // fixed 190px deduction. Reserve room for the existing back button.
+  const app = $("app");
+  if (readingMode() === "page") {
+    const height = Math.max(80, window.innerHeight - app.offsetTop - 76);
+    app.style.setProperty("--reader-height", height + "px");
+  } else {
+    app.style.removeProperty("--reader-height");
+  }
+}
+function layoutKey() {
+  const app = $("app");
+  return [readingMode(), window.innerWidth, window.innerHeight,
+    app.clientWidth, readingMode() === "page" ? app.clientHeight : 0,
+    $("font-tools").offsetHeight, store.get("fs", 20)].join(":");
+}
+function characterRect(block, offset) {
+  // Each rendered body/original/source block has a single text node.
+  const node = block.firstChild;
+  if (!node || node.nodeType !== 3 || !node.length) return null;
+  const i = clamp(offset, node.length - 1);
+  const range = document.createRange();
+  range.setStart(node, i);
+  range.setEnd(node, i + 1);
+  return range.getClientRects()[0] || null;
+}
+function readAnchor(mode, offset) {
+  if (offset <= 1) return { block: 0, offset: 0 };
+  const app = $("app");
+  const blocks = positionBlocks();
+  const edge = mode === "page"
+    ? app.getBoundingClientRect().left + app.clientLeft + 18
+      + offset - app.scrollLeft
+    : readerTop() + 1;
+  const afterEdge = (r) => !!r && (mode === "page" ? r.right > edge : r.bottom > edge);
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
+    if (!Array.from(block.getClientRects()).some(afterEdge)) continue;
+    const length = block.firstChild?.length || 0;
+    if (!length) continue;
+    // Find the first character on or after the visible line/column.
+    let lo = 0, hi = length - 1;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (afterEdge(characterRect(block, mid))) hi = mid;
+      else lo = mid + 1;
+    }
+    if (afterEdge(characterRect(block, lo))) return { block: i, offset: lo };
+  }
+  const last = Math.max(0, blocks.length - 1);
+  return { block: last, offset: Math.max(0, (blocks[last]?.firstChild?.length || 1) - 1) };
+}
+function currentOffset(mode) {
+  return mode === "page" ? pageOffset($("app").scrollLeft) : clamp(window.scrollY, scrollMax());
+}
+function capturePosition() {
+  const mode = readingMode();
+  const offset = currentOffset(mode);
+  return { id: current.id, mode, offset, anchor: readAnchor(mode, offset),
+    layout: layoutKey() };
+}
+function writePosition(position) {
+  if (!position) return;
+  try {
+    store.set(POSITION_PREFIX + position.id, position);
+    // Keep the old vertical key for backward compatibility.
+    if (position.mode === "scroll") store.set("scroll:" + position.id, position.offset);
+  } catch (error) {
+    console.warn("이어읽기 위치 저장 실패:", error);
+  }
+}
+function cancelSave() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+}
+function flushPosition() {
+  cancelSave();
+  if (!current) return;
+  const mode = readingMode();
+  // A viewport change may precede the resize event. Never capture a
+  // reflowed layout over the logical position we already know.
+  if (!readingPosition || (readingPosition.layout === layoutKey() &&
+      Math.abs(currentOffset(mode) - readingPosition.offset) > 1)) {
+    readingPosition = capturePosition();
+  }
+  writePosition(readingPosition);
+}
+function restorePosition(saved) {
+  if (!current) return;
+  cancelSave();
+  restoringPosition = true;
+  try {
+    const app = $("app");
+    const mode = readingMode();
+    updatePageHeight();
+    const layout = layoutKey();
+    let offset = 0;
+    if (saved?.mode === mode && (saved.layout === layout || !saved.anchor)) {
+      offset = saved.offset;
+    } else if (saved?.anchor) {
+      const blocks = positionBlocks();
+      const block = blocks[clamp(saved.anchor.block, blocks.length - 1)];
+      if (block && (saved.anchor.block !== 0 || saved.anchor.offset !== 0)) {
+        const rect = characterRect(block, saved.anchor.offset);
+        if (rect) {
+          if (mode === "page") {
+            const origin = app.getBoundingClientRect().left + app.clientLeft + 20;
+            const width = app.clientWidth || 1;
+            offset = Math.floor((rect.left + app.scrollLeft - origin + 2) / width) * width;
+          } else {
+            offset = rect.top + window.scrollY - readerTop();
+          }
+        }
+      }
+    }
+    if (mode === "page") {
+      window.scrollTo(0, 0);
+      app.scrollTo({ left: pageOffset(offset), behavior: "auto" });
+    } else {
+      app.scrollLeft = 0;
+      window.scrollTo({ top: clamp(offset, scrollMax()), behavior: "auto" });
+    }
+    readingPosition = capturePosition();
+    // Preserve the exact logical anchor through a reflow/mode switch,
+    // even when that anchor falls in the middle of the resulting page.
+    if (saved?.anchor) readingPosition.anchor = saved.anchor;
+    writePosition(readingPosition);
+  } finally {
+    restoringPosition = false;
+  }
+}
+function scheduleLayoutRestore() {
+  if (!current || layoutFrame !== null) return;
+  layoutFrame = requestAnimationFrame(() => {
+    layoutFrame = null;
+    if (!current || !readingPosition) return;
+    if (readingPosition.layout !== layoutKey()) restorePosition(readingPosition);
+  });
+}
+function onReadingScroll(mode) {
+  if (!current || restoringPosition || mode !== readingMode()) return;
+  if (readingPosition && readingPosition.layout !== layoutKey()) {
+    scheduleLayoutRestore();
+    return;
+  }
+  if (readingPosition && Math.abs(currentOffset(mode) - readingPosition.offset) <= 1) return;
+  readingPosition = capturePosition();
+  cancelSave();
+  // Capture the ID and geometry NOW. The timer must never dereference
+  // whatever sutra happens to be open 300ms later.
+  const snapshot = readingPosition;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    writePosition(snapshot);
+  }, 300);
+}
+
+function applyReadingMode() {
+  const mode = readingMode();
   const pageMode = mode === "page";
   const app = $("app");
   app.classList.toggle("page-mode", pageMode);
@@ -30,15 +219,15 @@ function applyReadingMode(resetPosition = false) {
   document.querySelectorAll("#reading-mode-menu [data-mode]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   });
-  if (resetPosition) {
-    if (pageMode) app.scrollLeft = 0;
-    else window.scrollTo(0, 0);
-  }
+  window.scrollTo(0, 0);
+  app.scrollLeft = 0;
+  updatePageHeight();
 }
 function movePage(direction) {
+  if (!current) return;
   const app = $("app");
   const step = app.clientWidth;
-  app.scrollBy({ left: direction * step, behavior: "smooth" });
+  app.scrollTo({ left: pageOffset(pageOffset(app.scrollLeft) + direction * step), behavior: "smooth" });
 }
 
 async function refreshList() {
@@ -58,7 +247,10 @@ async function refreshList() {
 }
 
 function showList() {
-  if (current) store.set("scroll:" + current.id, window.scrollY);
+  flushPosition();
+  if (layoutFrame !== null) cancelAnimationFrame(layoutFrame);
+  layoutFrame = null;
+  readingPosition = null;
   current = null;
   $("reader-back").hidden = true;
   document.body.classList.remove("reading-open");
@@ -71,6 +263,7 @@ function showList() {
   $("reading-options").setAttribute("aria-expanded", "false");
   $("page-controls").hidden = true;
   $("app").classList.remove("page-mode");
+  $("app").style.removeProperty("--reader-height");
   const app = $("app");
   app.replaceChildren();
 
@@ -298,6 +491,10 @@ function itemButton(s, cls = "") {
 function openSutra(id) {
   const s = sutras.find((x) => x.id === id);
   if (!s) return;
+  flushPosition();
+  if (layoutFrame !== null) cancelAnimationFrame(layoutFrame);
+  layoutFrame = null;
+  readingPosition = null;
   current = s;
   $("reader-back").hidden = false;
   document.body.classList.add("reading-open");
@@ -316,10 +513,17 @@ function openSutra(id) {
   });
   if (s.source) box.append(el("div", { className: "note", textContent: s.source }));
   $("app").replaceChildren(box);
-  applyReadingMode(true);
-  if (store.get("readingMode", "scroll") === "scroll") {
-    window.scrollTo(0, store.get("scroll:" + id, 0));
+  const saved = store.get(POSITION_PREFIX + id, null);
+  const legacy = { id, mode: "scroll", offset: store.get("scroll:" + id, 0) };
+  // Migrate old vertical-only bookmarks even if page mode is selected.
+  if (!saved && readingMode() === "page" && legacy.offset > 0) {
+    $("app").classList.remove("page-mode");
+    $("page-controls").hidden = true;
+    window.scrollTo(0, legacy.offset);
+    legacy.anchor = readAnchor("scroll", window.scrollY);
   }
+  applyReadingMode();
+  restorePosition(saved || legacy);
 }
 
 
@@ -348,7 +552,7 @@ document.addEventListener("touchend", (event) => {
   if ($("app").classList.contains("page-mode")) {
     if (Math.abs(dx) > 40 && Math.abs(dy) < 90) {
       const width = $("app").clientWidth;
-      const target = Math.max(0, startLeft + (dx < 0 ? width : -width));
+      const target = pageOffset(pageOffset(startLeft) + (dx < 0 ? width : -width));
       $("app").scrollTo({ left: target, behavior: "smooth" });
     }
     return;
@@ -356,12 +560,23 @@ document.addEventListener("touchend", (event) => {
   if (startedAtLeftEdge && dx >= 90 && Math.abs(dy) <= 70) showList();
 }, { passive: true });
 
-let saveTimer;
-window.addEventListener("scroll", () => {
-  if (!current || store.get("readingMode", "scroll") !== "scroll") return;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => store.set("scroll:" + current.id, window.scrollY), 300);
+window.addEventListener("scroll", () => onReadingScroll("scroll"), { passive: true });
+$("app").addEventListener("scroll", () => onReadingScroll("page"), { passive: true });
+window.addEventListener("resize", scheduleLayoutRestore);
+window.addEventListener("orientationchange", scheduleLayoutRestore);
+if (window.visualViewport) window.visualViewport.addEventListener("resize", scheduleLayoutRestore);
+if ("ResizeObserver" in window) {
+  const observer = new ResizeObserver(scheduleLayoutRestore);
+  observer.observe($("font-tools"));
+  observer.observe($("app"));
+}
+window.addEventListener("pagehide", flushPosition);
+window.addEventListener("pageshow", scheduleLayoutRestore);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") flushPosition();
+  else scheduleLayoutRestore();
 });
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
 $("back").onclick = showList;
 $("reader-back").onclick = showList;
@@ -374,11 +589,15 @@ $("reading-mode-menu").querySelectorAll("[data-mode]").forEach((button) => {
   button.onclick = () => {
     const oldMode = store.get("readingMode", "scroll");
     const nextMode = button.dataset.mode;
-    if (oldMode === "scroll" && current) store.set("scroll:" + current.id, window.scrollY);
+    flushPosition();
+    const saved = readingPosition;
     store.set("readingMode", nextMode);
     $("reading-mode-menu").hidden = true;
     $("reading-options").setAttribute("aria-expanded", "false");
-    applyReadingMode(true);
+    if (oldMode !== nextMode) {
+      applyReadingMode();
+      restorePosition(saved);
+    }
   };
 });
 $("page-prev").onclick = () => movePage(-1);
@@ -388,18 +607,23 @@ $("restart-reading").addEventListener("click", (event) => {
   event.stopPropagation();
   if (!current) return;
 
-  // 읽기 중인 경전은 유지하고, 저장된 이어읽기 위치만 0으로 초기화한다.
+  // Reset both reading modes and cancel any pending pre-reset save.
+  cancelSave();
+  if (layoutFrame !== null) cancelAnimationFrame(layoutFrame);
+  layoutFrame = null;
   store.set("scroll:" + current.id, 0);
-  if (store.get("readingMode", "scroll") === "page") {
-    $("app").scrollTo({ left: 0, behavior: "auto" });
-  } else {
-    document.documentElement.scrollTop = 0;
-    document.body.scrollTop = 0;
-    window.scrollTo({ top: 0, behavior: "auto" });
-  }
+  restorePosition({ id: current.id, mode: readingMode(), offset: 0,
+    anchor: { block: 0, offset: 0 }, layout: layoutKey() });
 }, { passive: false });
-$("bigger").onclick = () => { store.set("fs", Math.min(36, store.get("fs", 20) + 2)); applySettings(); };
-$("smaller").onclick = () => { store.set("fs", Math.max(14, store.get("fs", 20) - 2)); applySettings(); };
+function changeFontSize(delta) {
+  flushPosition();
+  const saved = readingPosition;
+  store.set("fs", Math.max(14, Math.min(36, store.get("fs", 20) + delta)));
+  applySettings();
+  if (current) restorePosition(saved);
+}
+$("bigger").onclick = () => changeFontSize(2);
+$("smaller").onclick = () => changeFontSize(-2);
 $("theme").onclick = () => {
   const i = THEMES.indexOf(store.get("theme", "light"));
   store.set("theme", THEMES[(i + 1) % THEMES.length]);

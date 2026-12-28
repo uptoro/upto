@@ -164,3 +164,17 @@ body.reading-open #app-version { left:auto; right:12px; }
 }
 #font-tools > * { flex-shrink:0; }
 #app:not(.page-mode) .text { font-size:var(--fs, 20px); }
+
+/* One column equals one reader-width page, including on wide/rotated screens. */
+body.reading-open #app.page-mode {
+  width:100%;
+  height:var(--reader-height, calc(100dvh - 190px));
+  padding-bottom:12px;
+  scroll-snap-type:none;
+}
+#app.page-mode .text {
+  column-count:1;
+  column-width:auto;
+  overflow-wrap:anywhere;
+}
+#app.page-mode .text p { break-inside:auto; }
