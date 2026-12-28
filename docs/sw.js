@@ -1,5 +1,5 @@
-const CACHE = "sutra-v63";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=63", "app.js?v=63", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v64";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=64", "app.js?v=64", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -17,6 +17,11 @@ function isSutraList(list) {
     return true;
   });
 }
+const olderRelease = name => /^sutra-v\d+$/.test(name) && Number(name.slice(7)) < Number(CACHE.slice(7));
+function missingEntries(old, list) {
+  const ids = new Set(list.map(item => item.id));
+  return isSutraList(old) && old.some(item => !ids.has(item.id));
+}
 self.addEventListener("install", e => e.waitUntil((async () => {
   const cache = await caches.open(CACHE);
   // Fetch a complete release together, rather than warming it from the old HTTP cache.
@@ -30,7 +35,14 @@ self.addEventListener("install", e => e.waitUntil((async () => {
           !html.includes('>v' + VERSION + '<')) throw Error("Release shell version mismatch");
     }
     const data = await cache.match(assetURL("data/sutras.json"));
-    if (!data || !isSutraList(await data.json())) throw Error("Invalid scripture cache");
+    const list = data && await data.json();
+    if (!isSutraList(list)) throw Error("Invalid scripture cache");
+    for (const name of (await caches.keys()).filter(olderRelease)) {
+      const saved = await (await caches.open(name)).match(dataURL);
+      if (saved && missingEntries(await saved.json().catch(() => null), list)) {
+        throw Error("Incomplete scripture release");
+      }
+    }
   } catch (error) {
     // An incomplete or mismatched release must not replace the active worker.
     await caches.delete(CACHE);
@@ -38,25 +50,48 @@ self.addEventListener("install", e => e.waitUntil((async () => {
   }
 })()));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks =>
-  Promise.all(ks.filter(k => /^sutra-v\d+$/.test(k) && k !== CACHE).map(k => caches.delete(k)))
+  Promise.all(ks.filter(olderRelease).map(k => caches.delete(k)))
 )));
+async function cached(request) {
+  try { return await (await caches.open(CACHE)).match(request); }
+  catch { return undefined; }
+}
+const dataURL = assetURL("data/sutras.json");
+let requestNumber = 0, lastStored = 0;
+let writes = Promise.resolve();
 async function readData(request) {
-  const cache = await caches.open(CACHE);
+  const number = ++requestNumber;
   try {
     const response = await fetch(request, {cache:"no-store"});
-    if (!response.ok || !isSutraList(await response.clone().json())) throw Error("Invalid scripture response");
-    // Cache only validated data. Failed cache writes must not hide a good network response.
-    await cache.put(assetURL("data/sutras.json"), response.clone()).catch(() => {});
-    return response;
+    if (!response.ok) throw Error("Scripture fetch failed");
+    const list = await response.clone().json();
+    if (!isSutraList(list)) throw Error("Invalid scripture response");
+    // Serialize only the storage step. An earlier request may finish after a newer one.
+    const write = writes.then(async () => {
+      const saved = await cached(dataURL);
+      if (saved) {
+        const old = await saved.clone().json().catch(() => null);
+        if (number < lastStored || missingEntries(old, list)) {
+          return fallback(saved);
+        }
+      }
+      await (await caches.open(CACHE)).put(dataURL, response.clone());
+      lastStored = number;
+      return response;
+    }).catch(() => response);
+    writes = write.then(() => undefined);
+    return await write;
   } catch {
-    const saved = await cache.match(assetURL("data/sutras.json"));
-    if (saved) {
-      const headers = new Headers(saved.headers);
-      headers.set("X-Sutra-Offline", "1");
-      return new Response(saved.body, {status:saved.status, statusText:saved.statusText, headers});
-    }
-    return new Response("Offline", {status:503});
+    return fallback(await cached(dataURL));
   }
+}
+function fallback(saved) {
+  if (saved) {
+    const headers = new Headers(saved.headers);
+    headers.set("X-Sutra-Offline", "1");
+    return new Response(saved.body, {status:saved.status, statusText:saved.statusText, headers});
+  }
+  return new Response("Offline", {status:503});
 }
 async function readNavigation(request) {
   try {
@@ -64,17 +99,15 @@ async function readNavigation(request) {
     if (response.ok) return response;
     throw Error("Navigation unavailable");
   } catch {
-    const cache = await caches.open(CACHE);
     // Never overwrite a cached HTML shell with a different release. Offline
     // navigation restores this worker's own matched HTML/CSS/JS bundle.
-    return (await cache.match(assetURL("index.html"))) || new Response("Offline", {status:503});
+    return (await cached(assetURL("index.html"))) || new Response("Offline", {status:503});
   }
 }
 async function readAsset(request) {
-  const cache = await caches.open(CACHE);
   // Do not use ignoreSearch: an old worker must not supply its old JS/CSS as
   // a different version requested by a newly deployed HTML document.
-  return (await cache.match(request)) || fetch(request);
+  return (await cached(request)) || fetch(request);
 }
 self.addEventListener("fetch", e => {
   const request = e.request, url = new URL(request.url);

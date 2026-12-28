@@ -204,3 +204,70 @@ test("data-only cache bump can keep the same versioned app shell",async()=>{
   assert.equal(h.cacheName,"sutra-v9999");
   assert.equal(h.maps.get(h.cacheName).size,h.files.length);
 });
+
+test("blocked Cache Storage does not prevent online reading or asset loading",async()=>{
+  const h=swHarness();
+  h.caches.open=async()=>{throw Error("storage blocked")};
+  assert.equal((await (await h.request("data/sutras.json")).json()).length,data.length);
+  assert.equal(await (await h.request("app.js")).text(),"asset app.js");
+  h.setOffline(true);
+  assert.equal((await h.request("data/sutras.json")).status,503);
+  assert.equal((await h.request("./",{mode:"navigate"})).status,503);
+});
+test("an older response arriving late cannot roll back offline additions",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  let release;
+  h.network.set(h.key("data/sutras.json?old"),{clone:()=>new Promise(resolve=>{release=resolve})});
+  const older=h.request("data/sutras.json?old");
+  await new Promise(resolve=>setImmediate(resolve));
+  const latest=[...data,{...data[0],id:"added-later"}];
+  h.network.set(h.key("data/sutras.json?new"),Response.json(latest));
+  await h.request("data/sutras.json?new");
+  release(Response.json(data));await older;
+  h.setOffline(true);
+  assert.deepEqual(await (await h.request("data/sutras.json")).json(),latest);
+});
+test("activation leaves newer pending releases intact",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  const future="sutra-v"+(Number(h.cacheName.slice(7))+1);
+  await h.caches.open(future);await h.lifecycle("activate");
+  assert.ok(h.maps.has(future));
+});
+test("unavailable cache write keeps the valid online response",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  const cache=await h.caches.open(h.cacheName);
+  cache.put=async()=>{throw Error("quota")};h.caches.open=async()=>cache;
+  const list=[...data,{...data[0],id:"new-online"}];
+  h.network.set(h.key("data/sutras.json"),Response.json(list));
+  assert.equal((await (await h.request("data/sutras.json")).json()).at(-1).id,"new-online");
+  h.setOffline(true);
+  assert.equal((await (await h.request("data/sutras.json")).json()).length,data.length);
+});
+test("a valid but incomplete catalog cannot replace cached scripture IDs",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  h.network.set(h.key("data/sutras.json"),Response.json(data.slice(1)));
+  const result=await h.request("data/sutras.json");
+  assert.equal(result.headers.get("X-Sutra-Offline"),"1");
+  assert.equal((await result.json()).length,data.length);
+  h.setOffline(true);
+  assert.equal((await (await h.request("data/sutras.json")).json()).length,data.length);
+});
+test("a partial refresh without a worker preserves current library and personal entries",async()=>{
+  const {ctx,run}=appContext(async()=>Response.json(data.slice(1)));
+  ctx.location={pathname:"/upto/",search:""};ctx.history={replaceState:()=>{}};
+  ctx.messages=[];
+  run('sutras=data.concat([{id:"my-local"}]);showList=()=>{};toast=m=>messages.push(m)');
+  await run("refreshList()");
+  assert.equal(run("sutras.length"),data.length+1);
+  assert.equal(run("sutras.at(-1).id"),"my-local");
+  assert.match(ctx.messages.at(-1),/누락/);
+});
+test("incomplete install rolls back only the candidate release",async()=>{
+  const h=swHarness();
+  const old=await h.caches.open("sutra-v1");
+  await old.put("data/sutras.json",Response.json(data));
+  h.network.set(h.key("data/sutras.json"),Response.json(data.slice(1)));
+  await assert.rejects(h.lifecycle("install"),/Incomplete scripture/);
+  assert.equal(h.maps.has(h.cacheName),false);
+  assert.equal((await (await old.match("data/sutras.json")).json()).length,data.length);
+});

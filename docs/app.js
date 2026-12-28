@@ -368,9 +368,14 @@ async function refreshList() {
   try {
     const { list, offline } = await loadBuiltinSutras("data/sutras.json?refresh=" + Date.now());
     if (request !== refreshRequest) return;
+    const incoming = new Set(list.map(item => item.id));
+    if (sutras.some(item => !item.id.startsWith("my-") && !incoming.has(item.id))) {
+      toast("누락된 경전이 있어 기존 목록을 유지합니다.");
+      return;
+    }
     sutras = list.concat(store.get("mySutras", []));
     if (!current && $("library-results")) showList();
-    toast(offline ? "오프라인에 저장된 경전 목록입니다." : "최신 경전 목록을 불러왔습니다.");
+    toast(offline ? "저장된 경전 목록을 표시합니다. 최신 여부는 확인하지 못했습니다." : "최신 경전 목록을 불러왔습니다.");
   } catch (error) {
     if (request !== refreshRequest) return;
     console.warn("경전 목록 새로고침 실패:", error);
@@ -995,6 +1000,6 @@ loadBuiltinSutras().then(({ list, offline }) => {
   sutras = list.concat(store.get("mySutras", []));
   const hash = location.hash.slice(1);
   hash && sutras.some((s) => s.id === hash) ? openSutra(hash) : showList();
-  if (offline) toast("오프라인에 저장된 경전 목록입니다.");
+  if (offline) toast("저장된 경전 목록을 표시합니다. 최신 여부는 확인하지 못했습니다.");
 }).catch(error=>{console.warn(error);sutras=store.get("mySutras",[]);showList();toast("기본 경전을 불러오지 못했습니다. 새로고침해 주세요.");});
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).catch(console.warn);
