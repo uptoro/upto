@@ -1,5 +1,5 @@
-const CACHE = "sutra-v61";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=61", "app.js?v=61", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v62";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=62", "app.js?v=62", "manifest.webmanifest", "data/sutras.json"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))));
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("sutra-v") && k !== CACHE).map(k => caches.delete(k))))));
 self.addEventListener("fetch", e => {
