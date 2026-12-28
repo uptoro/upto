@@ -883,6 +883,77 @@ function openSutra(id) {
 }
 
 
+function passageOutline(s) {
+  let block=0;
+  return s.paragraphs.map((p,i)=>{
+    const ko=block++, orig=p.orig ? block++ : null;
+    const first=p.ko.trimStart();
+    const title=first.match(/^\[([^\]\n]{1,55})\]/u)?.[1]
+      || first.match(/^제\s*\d+\s*[품권장](?=에서는|에서|\s|[.·:]|$)/u)?.[0]
+      || p.orig?.trim().match(/^[^。！？\n]{1,50}卷第[一二三四五六七八九十百千]+$/u)?.[0];
+    const preview=(first.replace(/^\[[^\]\n]{1,55}\]\s*/u,"") || first || p.orig || "").slice(0,160).replace(/\s+/g," ");
+    return {number:i+1,ko,orig,title,preview};
+  });
+}
+function outlineIndex(rows,block) {
+  const next=rows.findIndex(row=>row.ko>block);
+  return next<0 ? rows.length-1 : Math.max(0,next-1);
+}
+function showOutline() {
+  if(!current?.paragraphs.length) return;
+  flushPosition();
+  const rows=passageOutline(current);
+  const index=outlineIndex(rows,readingPosition?.anchor?.block ?? 0);
+  const box=el("div",{className:"toc"});
+  if(current.subtitle) box.append(el("p",{className:"toc-meta",textContent:current.subtitle}));
+  const input=el("input",{type:"number",inputMode:"numeric",min:"1",max:String(rows.length),
+    required:true,placeholder:String(index+1),"aria-label":"이동할 문단 번호"});
+  const go=el("button",{type:"submit",textContent:"이동"});
+  const form=el("form",{className:"toc-form"},[
+    el("span",{textContent:"현재 "+(index+1)+" / "+rows.length+"문단"}),input,go
+  ]);
+  const list=el("div",{className:"toc-list",role:"navigation","aria-label":"문단 목록"});
+  const move=block=>{
+    globalThis.CSS?.highlights?.delete("passage");
+    jumpToAnchor({block,offset:0});
+    const target=positionBlocks()[block];
+    if(target) {
+      target.classList.add("toc-target");
+      setTimeout(()=>target.classList.remove("toc-target"),1800);
+    }
+  };
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const row=rows[input.valueAsNumber-1];
+    if(row) move(row.ko);
+  };
+  let active;
+  for(const row of rows) {
+    const label=row.number+"문단"+(row.title?" · "+row.title:"");
+    const main=el("button",{type:"button",className:"toc-main"},[
+      el("small",{textContent:label}),
+      el("span",{textContent:row.preview})
+    ]);
+    main.onclick=()=>move(row.ko);
+    const line=el("div",{className:"toc-line"},[main]);
+    if(row.number===index+1) {
+      main.setAttribute("aria-current","location");
+      line.classList.add("toc-current");
+      active=line;
+    }
+    if(row.orig!==null) {
+      const orig=el("button",{type:"button",className:"toc-orig",textContent:"원문","aria-label":row.number+"문단 한문 원문"});
+      orig.onclick=()=>move(row.orig);
+      line.append(orig);
+    }
+    list.append(line);
+  }
+  box.append(form,list);
+  openPanel("경전 목차",box);
+  $("panel").scrollTop=0;
+  list.scrollTop=active.offsetTop-(list.clientHeight-active.offsetHeight)/2;
+}
+
 let swipeStart = null;
 document.addEventListener("touchstart", (event) => {
   if (!current || !$("app").contains(event.target) || event.touches.length !== 1) {
@@ -956,6 +1027,7 @@ $("reader-progress").addEventListener("change", () => {
   jumpProgress(Number($("reader-progress").value) / 1000);
 });
 $("reader-progress").addEventListener("pointercancel", () => { progressDragging=false; updateProgress(); });
+$("reader-toc").onclick = showOutline;
 $("reader-search").onclick = showReaderSearch;
 $("bookmark-add").onclick = addBookmark;
 $("bookmark-list").onclick = showBookmarks;

@@ -337,3 +337,32 @@ test("more results can reach beyond 100 with accurate totals",()=>{
   assert.equal(run('findPassages(books,"심","ko").count'),125);
   assert.equal(run('findPassages(books,"심","ko",true,160).hits[124].offset'),124);
 });
+test("outline targets agree with every rendered Korean and original block",()=>{
+  const {run}=appContext();
+  data.forEach((s,i)=>{
+    const rows=run("passageOutline(data["+i+"])");
+    let n=0;
+    assert.equal(rows.length,s.paragraphs.length);
+    s.paragraphs.forEach((p,j)=>{
+      assert.equal(rows[j].number,j+1);
+      assert.equal(rows[j].ko,n++);
+      assert.equal(rows[j].orig,p.orig?n++:null);
+      assert.ok(rows[j].preview);
+    });
+  });
+});
+test("outline follows explicit volume and chapter markers without inferring chapter boundaries",()=>{
+  const {run}=appContext();
+  assert.match(run('passageOutline(data.find(s=>s.id==="shurangama-ananda-mind"))[0].title'),/卷第一$/);
+  assert.equal(run('passageOutline(data.find(s=>s.id==="ksitigarbha-vow"))[12].title'),"제2품");
+  assert.equal(run('passageOutline({subtitle:"제3품",paragraphs:[{ko:"내용"}]})[0].title'),undefined);
+  assert.equal(run('passageOutline({paragraphs:[{ko:"[읽기 범위] 오늘"}]})[0].preview'),"오늘");
+});
+test("personal outline anchors handle missing originals, source and repeated text",()=>{
+  const {run}=appContext();
+  run('const rows=passageOutline({paragraphs:[{ko:"가"},{ko:"가",orig:"加"},{ko:"가"}]})');
+  assert.deepEqual([...run('[0,1,2,3,4].map(b=>outlineIndex(rows,b))')],[0,1,1,2,2]);
+  assert.equal(run('rows[0].orig'),null);
+  assert.equal(run('rows[1].orig'),2);
+  assert.equal(run('rows[2].ko'),3);
+});
