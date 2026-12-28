@@ -366,3 +366,51 @@ test("personal outline anchors handle missing originals, source and repeated tex
   assert.equal(run('rows[1].orig'),2);
   assert.equal(run('rows[2].ko'),3);
 });
+
+test("focus reserve measures the real exit control and keeps safe top",()=>{
+  const {run,ctx}=appContext();
+  let active=true, hidden=false, top=300, height=400;
+  const props={};
+  const nodes={
+    "focus-exit":{get hidden(){return hidden},getBoundingClientRect:()=>({top})},
+    "bar":{offsetHeight:0},"font-tools":{offsetHeight:0},"reader-dock":{offsetHeight:0},
+    "app":{offsetTop:0,style:{setProperty:(k,v)=>props[k]=v,removeProperty:k=>delete props[k]}}
+  };
+  ctx.document.body={classList:{contains:()=>active}};
+  ctx.document.documentElement={style:{setProperty:(k,v)=>props[k]=v}};
+  ctx.document.getElementById=id=>nodes[id];
+  ctx.window={get innerHeight(){return height}};
+  ctx.getComputedStyle=()=>({paddingTop:"24px"});
+  assert.equal(run("focusReserve()"),108);
+  assert.equal(run("readerTop()"),24);
+  run('store.set("readingMode","page");updatePageHeight()');
+  assert.equal(props["--reader-height"],"292px");
+  height=360;top=280;run("updatePageHeight()");
+  assert.equal(props["--reader-height"],"272px");
+  hidden=true;assert.equal(run("focusReserve()"),0);
+  hidden=false;active=false;assert.equal(run("focusReserve()"),0);
+});
+test("focus entry and exit restore the same anchor and return keyboard focus without scroll",()=>{
+  const {run,ctx}=appContext();
+  const calls=[], nodes={};
+  ctx.calls=calls;
+  ctx.document.body={classList:{toggle:(k,v)=>calls.push([k,v])}};
+  ctx.document.getElementById=id=>nodes[id]??={hidden:true,setAttribute:(k,v)=>calls.push([id,k,v]),focus:options=>calls.push([id,options.preventScroll])};
+  run('current={id:"one"};readingPosition={anchor:{block:4,offset:8}};flushPosition=()=>{};updateChrome=()=>{};restorePosition=p=>calls.push([p.anchor.block,p.anchor.offset]);setFocus(true);setFocus(false)');
+  assert.equal(nodes["focus-exit"].hidden,true);
+  assert.deepEqual(calls.filter(x=>x[0]===4),[[4,8],[4,8]]);
+  assert.deepEqual(calls.filter(x=>x[1]===true && x.length===2 && x[0].startsWith?.("focus-")), [["focus-mode",true],["focus-exit",true],["focus-toggle",true]]);
+});
+test("reader respects reduced motion and progress includes accessible page text",()=>{
+  const {run,ctx,el}=appContext();
+  ctx.window={matchMedia:()=>({matches:true})};
+  assert.equal(run("readerScrollBehavior()"),"auto");
+  ctx.window.matchMedia=()=>({matches:false});
+  assert.equal(run("readerScrollBehavior()"),"smooth");
+  const props={},nodes={"app":el,"reader-progress":{setAttribute:(k,v)=>props[k]=v},"progress-label":{},"page-prev":{},"page-next":{}};
+  ctx.document.getElementById=id=>nodes[id];
+  el.scrollLeft=880;
+  run('current={id:"one"};store.set("readingMode","page");updateProgress()');
+  assert.equal(props["aria-valuetext"],"4 / 4페이지");
+  assert.equal(nodes["page-next"].disabled,true);
+});

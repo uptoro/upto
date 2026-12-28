@@ -45,8 +45,14 @@ function applySettings() {
   root.dataset.theme = THEMES.includes(store.get("theme", "light")) ? store.get("theme", "light") : "light";
   updateChrome();
 }
+function focusReserve() {
+  if (!document.body?.classList.contains("focus-mode") || $("focus-exit").hidden) return 0;
+  // Include the real button height and the iOS bottom safe area.
+  return Math.max(0, Math.min(window.innerHeight, Math.ceil(window.innerHeight - $("focus-exit").getBoundingClientRect().top) + 8));
+}
 function updateChrome() {
   const root = document.documentElement;
+  root.style.setProperty("--focus-reserve", focusReserve() + "px");
   root.style.setProperty("--bar-height", $("bar").offsetHeight + "px");
   root.style.setProperty("--dock-height", ($("reader-dock").offsetHeight || 0) + "px");
 }
@@ -74,6 +80,7 @@ function setFocus(active) {
   $("focus-exit").hidden = !active;
   updateChrome();
   restorePosition(saved);
+  (active ? $("focus-exit") : $("focus-toggle")).focus({preventScroll:true});
 }
 
 function el(tag, props = {}, children = []) {
@@ -130,6 +137,9 @@ function scrollMax() {
   return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
 }
 function readerTop() {
+  if (document.body?.classList.contains("focus-mode")) {
+    return Math.max(0, parseFloat(getComputedStyle($("app")).paddingTop) || 0);
+  }
   return Math.max(0, $("bar").getBoundingClientRect().bottom,
     $("font-tools").getBoundingClientRect().bottom);
 }
@@ -140,7 +150,7 @@ function updatePageHeight() {
   updateChrome();
   const app = $("app");
   if (readingMode() === "page") {
-    const dock = $("reader-dock").offsetHeight || (document.body.classList.contains("focus-mode") ? 60 : 0);
+    const dock = $("reader-dock").offsetHeight || focusReserve();
     app.style.setProperty("--reader-height", Math.max(80, window.innerHeight - app.offsetTop - dock) + "px");
   } else app.style.removeProperty("--reader-height");
 }
@@ -148,7 +158,7 @@ function layoutKey() {
   const app = $("app");
   return [readingMode(), window.innerWidth, window.innerHeight,
     app.clientWidth, readingMode() === "page" ? app.clientHeight : 0,
-    $("bar").offsetHeight, $("font-tools").offsetHeight, $("reader-dock").offsetHeight,
+    $("bar").offsetHeight, $("font-tools").offsetHeight, $("reader-dock").offsetHeight, focusReserve(),
     store.get("fs", 20), JSON.stringify(styles()), pagePadding()].join(":");
 }
 
@@ -306,6 +316,9 @@ function updateProgress() {
   $("progress-label").textContent = readingMode() === "page"
     ? (pageIndex(currentOffset("page")) + 1) + "/" + pageCount()
     : Math.round(progress * 100) + "%";
+  $("reader-progress").setAttribute("aria-valuetext", readingMode() === "page"
+    ? (pageIndex(currentOffset("page")) + 1) + " / " + pageCount() + "페이지"
+    : Math.round(progress * 100) + "% 읽음");
   $("page-prev").disabled = currentOffset(readingMode()) <= 1;
   $("page-next").disabled = currentOffset(readingMode()) >= (readingMode() === "page" ? pageMax() : scrollMax()) - 1;
 }
@@ -328,14 +341,17 @@ function applyReadingMode() {
   app.scrollLeft = 0;
   updatePageHeight();
 }
+function readerScrollBehavior() {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
 function movePage(direction) {
   if (!current) return;
   const app = $("app");
   if (readingMode() === "page") {
-    app.scrollTo({ left: pageStep(app.scrollLeft, direction), behavior: "smooth" });
+    app.scrollTo({ left: pageStep(app.scrollLeft, direction), behavior: readerScrollBehavior() });
   } else {
     const amount = Math.max(100, window.innerHeight - readerTop() - $("reader-dock").offsetHeight - 30);
-    window.scrollBy({ top: direction * amount, behavior: "smooth" });
+    window.scrollBy({ top: direction * amount, behavior: readerScrollBehavior() });
   }
 }
 
@@ -979,7 +995,7 @@ document.addEventListener("touchend", (event) => {
   if ($("app").classList.contains("page-mode")) {
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dy) < 90 && !window.getSelection()?.toString()) {
       const target = pageStep(startLeft, dx < 0 ? 1 : -1);
-      $("app").scrollTo({ left: target, behavior: "smooth" });
+      $("app").scrollTo({ left: target, behavior: readerScrollBehavior() });
     }
     return;
   }
@@ -987,7 +1003,11 @@ document.addEventListener("touchend", (event) => {
 }, { passive: true });
 
 document.addEventListener("keydown",event=>{
-  if(!current || $("panel").open || event.altKey || event.ctrlKey || event.metaKey || /INPUT|TEXTAREA|SELECT|BUTTON/.test(event.target.tagName)) return;
+  if(!current || $("panel").open || event.altKey || event.ctrlKey || event.metaKey) return;
+  if(event.key==="Escape" && document.body.classList.contains("focus-mode")) {
+    event.preventDefault();setFocus(false);return;
+  }
+  if(/INPUT|TEXTAREA|SELECT|BUTTON/.test(event.target.tagName)) return;
   if(readingMode()==="page" && ["ArrowLeft","ArrowRight","PageUp","PageDown"].includes(event.key)) {
     event.preventDefault();movePage(["ArrowLeft","PageUp"].includes(event.key)?-1:1);
   }
@@ -1003,6 +1023,7 @@ if ("ResizeObserver" in window) {
   observer.observe($("app"));
   observer.observe($("bar"));
   observer.observe($("reader-dock"));
+  observer.observe($("focus-exit"));
 }
 window.addEventListener("pagehide", flushPosition);
 window.addEventListener("pageshow", scheduleLayoutRestore);
@@ -1020,7 +1041,9 @@ $("focus-toggle").onclick = () => setFocus(true);
 $("focus-exit").onclick = () => setFocus(false);
 $("reader-progress").addEventListener("input", () => {
   progressDragging = true;
-  $("progress-label").textContent = Math.round(Number($("reader-progress").value) / 10) + "%";
+  const percent = Math.round(Number($("reader-progress").value) / 10) + "%";
+  $("progress-label").textContent = percent;
+  $("reader-progress").setAttribute("aria-valuetext", percent + " 위치");
 });
 $("reader-progress").addEventListener("change", () => {
   progressDragging = false;
