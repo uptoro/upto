@@ -92,6 +92,7 @@ let readingPosition = null;
 let saveTimer = null;
 let layoutFrame = null;
 let restoringPosition = false;
+let refreshRequest = 0;
 
 function readingMode() {
   return store.get("readingMode", "scroll") === "page" ? "page" : "scroll";
@@ -104,11 +105,26 @@ function clamp(value, max) {
 }
 function pageMax() {
   const app = $("app");
-  return app.scrollWidth - app.clientWidth;
+  return Math.max(0, app.scrollWidth - app.clientWidth);
 }
 function pageOffset(left) {
-  const width = $("app").clientWidth || 1;
-  return clamp(Math.round(left / width) * width, pageMax());
+  // Multi-column layout can end with a short final viewport. Treat its
+  // exact terminal scroll offset as a real page, even below a half-page.
+  const width = $("app").clientWidth || 1, max = pageMax();
+  const x = clamp(left, max);
+  const regular = clamp(Math.round(x / width) * width, max);
+  return Math.abs(max - x) < Math.abs(regular - x) ? max : regular;
+}
+function pageCount() {
+  return Math.ceil(pageMax() / ($("app").clientWidth || 1)) + 1;
+}
+function pageIndex(left) {
+  const offset = pageOffset(left), max = pageMax();
+  if (max > 0 && offset === max) return pageCount() - 1;
+  return Math.round(offset / ($("app").clientWidth || 1));
+}
+function pageStep(left, direction) {
+  return clamp((pageIndex(left) + direction) * ($("app").clientWidth || 1), pageMax());
 }
 function scrollMax() {
   return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
@@ -152,7 +168,7 @@ function readAnchor(mode, offset) {
   const blocks = positionBlocks();
   const edge = mode === "page"
     ? app.getBoundingClientRect().left + app.clientLeft + pagePadding() - 1
-      + offset - app.scrollLeft
+      + pageIndex(offset) * (app.clientWidth || 1) - app.scrollLeft
     : readerTop() + 1;
   const afterEdge = (r) => !!r && (mode === "page" ? r.right > edge : r.bottom > edge);
   for (let i = 0; i < blocks.length; i++) {
@@ -287,9 +303,8 @@ function updateProgress() {
   if (!current) return;
   const progress = progressValue();
   if (!progressDragging) $("reader-progress").value = Math.round(progress * 1000);
-  const app = $("app"), width = app.clientWidth || 1;
   $("progress-label").textContent = readingMode() === "page"
-    ? (Math.round(currentOffset("page") / width) + 1) + "/" + (Math.ceil(pageMax() / width) + 1)
+    ? (pageIndex(currentOffset("page")) + 1) + "/" + pageCount()
     : Math.round(progress * 100) + "%";
   $("page-prev").disabled = currentOffset(readingMode()) <= 1;
   $("page-next").disabled = currentOffset(readingMode()) >= (readingMode() === "page" ? pageMax() : scrollMax()) - 1;
@@ -317,26 +332,47 @@ function movePage(direction) {
   if (!current) return;
   const app = $("app");
   if (readingMode() === "page") {
-    app.scrollTo({ left: pageOffset(pageOffset(app.scrollLeft) + direction * app.clientWidth), behavior: "smooth" });
+    app.scrollTo({ left: pageStep(app.scrollLeft, direction), behavior: "smooth" });
   } else {
     const amount = Math.max(100, window.innerHeight - readerTop() - $("reader-dock").offsetHeight - 30);
     window.scrollBy({ top: direction * amount, behavior: "smooth" });
   }
 }
 
+function validateBuiltinSutras(list) {
+  const ids = new Set();
+  if (!Array.isArray(list) || !list.length) throw Error("경전 목록이 비어 있거나 형식이 올바르지 않습니다.");
+  for (const s of list) {
+    if (!s || typeof s.id !== "string" || !s.id.trim() || s.id.startsWith("my-") || ids.has(s.id) ||
+        typeof s.title !== "string" || !s.title.trim() || typeof s.group !== "string" ||
+        !Array.isArray(s.paragraphs) || !s.paragraphs.length ||
+        !s.paragraphs.every(p => p && typeof p.ko === "string" && (p.orig == null || typeof p.orig === "string"))) {
+      throw Error("경전 목록 검증에 실패했습니다.");
+    }
+    ids.add(s.id);
+  }
+  return list;
+}
+async function loadBuiltinSutras(url = "data/sutras.json") {
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) throw Error("경전 목록을 불러오지 못했습니다.");
+  const list = validateBuiltinSutras(await response.json());
+  return { list, offline: response.headers.get("X-Sutra-Offline") === "1" };
+}
 async function refreshList() {
   // 현재 경전 화면이나 URL 해시를 유지하지 않고 홈 목록으로 돌아간 뒤
   // 최신 기본 경전 목록을 다시 받아온다. 사용자가 추가한 경전은 보존한다.
   history.replaceState(null, "", location.pathname + location.search);
   showList();
+  const request = ++refreshRequest;
   try {
-    const response = await fetch("data/sutras.json?refresh=" + Date.now(), { cache: "no-store" });
-    if (!response.ok) throw new Error("경전 목록을 불러오지 못했습니다.");
-    const latest = await response.json();
-    sutras = latest.concat(store.get("mySutras", []));
+    const { list, offline } = await loadBuiltinSutras("data/sutras.json?refresh=" + Date.now());
+    if (request !== refreshRequest) return;
+    sutras = list.concat(store.get("mySutras", []));
     if (!current && $("library-results")) showList();
-    toast("최신 경전 목록을 불러왔습니다.");
+    toast(offline ? "오프라인에 저장된 경전 목록입니다." : "최신 경전 목록을 불러왔습니다.");
   } catch (error) {
+    if (request !== refreshRequest) return;
     console.warn("경전 목록 새로고침 실패:", error);
     toast("새로고침에 실패했습니다. 기존 목록을 유지합니다.");
   }
@@ -348,6 +384,7 @@ function showList() {
   layoutFrame = null;
   readingPosition = null;
   current = null;
+  progressDragging = false;
   $("reader-back").hidden = true;
   $("reader-dock").hidden = true;
   $("focus-exit").hidden = true;
@@ -659,11 +696,13 @@ function openSutra(id) {
   layoutFrame = null;
   readingPosition = null;
   current = s;
+  progressDragging = false;
   $("reader-back").hidden = false;
   $("reader-dock").hidden = false;
   document.body.classList.add("reading-open");
-  store.set("last", id);
-  rememberRecent(id);
+  // A full/blocked localStorage must not prevent opening the text.
+  try { store.set("last", id); rememberRecent(id); }
+  catch (error) { console.warn("최근 읽기 저장 실패:", error); }
   history.replaceState(null, "", "#" + id);
   $("title").textContent = s.title;
   $("back").hidden = false;
@@ -715,8 +754,7 @@ document.addEventListener("touchend", (event) => {
 
   if ($("app").classList.contains("page-mode")) {
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dy) < 90 && !window.getSelection()?.toString()) {
-      const width = $("app").clientWidth;
-      const target = pageOffset(pageOffset(startLeft) + (dx < 0 ? width : -width));
+      const target = pageStep(startLeft, dx < 0 ? 1 : -1);
       $("app").scrollTo({ left: target, behavior: "smooth" });
     }
     return;
@@ -953,9 +991,10 @@ function showBookmarks() {
 }
 
 applySettings();
-fetch("data/sutras.json").then((r) => { if(!r.ok) throw Error("경전 목록 오류"); return r.json(); }).then((d) => {
-  sutras = d.concat(store.get("mySutras", []));
+loadBuiltinSutras().then(({ list, offline }) => {
+  sutras = list.concat(store.get("mySutras", []));
   const hash = location.hash.slice(1);
   hash && sutras.some((s) => s.id === hash) ? openSutra(hash) : showList();
+  if (offline) toast("오프라인에 저장된 경전 목록입니다.");
 }).catch(error=>{console.warn(error);sutras=store.get("mySutras",[]);showList();toast("기본 경전을 불러오지 못했습니다. 새로고침해 주세요.");});
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.warn);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).catch(console.warn);

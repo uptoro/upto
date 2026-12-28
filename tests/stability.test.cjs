@@ -1,0 +1,206 @@
+/*
+ * No third-party dependencies. Run from the repository root:
+ *   node --test tests/stability.test.cjs
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const root = path.resolve(__dirname, "..");
+const appSource = fs.readFileSync(path.join(root, "docs/app.js"), "utf8");
+const swSource = fs.readFileSync(path.join(root, "docs/sw.js"), "utf8");
+const html = fs.readFileSync(path.join(root, "docs/index.html"), "utf8");
+const data = JSON.parse(fs.readFileSync(path.join(root, "docs/data/sutras.json"), "utf8"));
+function appContext(fetchImpl) {
+  const store = new Map();
+  const el = { clientWidth:400, scrollWidth:1280, scrollLeft:0, clientLeft:0 };
+  const ctx = vm.createContext({
+    console, fetch:fetchImpl, localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)},
+    document:{getElementById:()=>el}, setTimeout,clearTimeout, URL,
+  });
+  // Execute actual app helpers before browser-specific event registration.
+  const boundary=appSource.indexOf("let swipeStart = null;");
+  assert.ok(boundary>0,"update test boot boundary if app entry point changes");
+  vm.runInContext(appSource.slice(0,boundary),ctx);
+  ctx.el=el;
+  ctx.data=data;
+  return {ctx,el,run:code=>vm.runInContext(code,ctx)};
+}
+test("last partial page under half width remains a distinct page and progress 100%",()=>{
+  const {run,el}=appContext();
+  assert.equal(run("pageMax()"),880);
+  assert.equal(run("pageCount()"),4);
+  assert.equal(run("pageOffset(880)"),880);
+  assert.equal(run("pageIndex(880)"),3);
+  assert.equal(run("pageStep(800,1)"),880);
+  assert.equal(run("pageStep(880,-1)"),800);
+  assert.equal(run("pageStep(880,1)"),880);
+  assert.equal(run("pageStep(0,-1)"),0);
+  el.scrollLeft=880;
+  assert.equal(run('store.set("readingMode","page");progressValue()'),1);
+});
+test("exact-page and short-text boundaries do not create unreachable pages",()=>{
+  const {run,el}=appContext();
+  el.scrollWidth=1200;
+  assert.equal(run("pageCount()"),3);
+  assert.equal(run("pageStep(800,-1)"),400);
+  assert.equal(run("pageIndex(800)"),2);
+  el.scrollWidth=400;
+  assert.equal(run("pageCount()"),1);
+  assert.equal(run("pageStep(0,1)"),0);
+  el.scrollWidth=399;
+  assert.equal(run("pageMax()"),0);
+});
+test("partial final page anchor uses its intended column, not overlapped previous column",()=>{
+  const {run,ctx,el}=appContext();
+  el.scrollLeft=880;
+  el.getBoundingClientRect=()=>({left:0});
+  const block=x=>({firstChild:{nodeType:3,length:5},getClientRects:()=>[{right:x}],
+    rect:{right:x}});
+  const prev=block(280),final=block(400);
+  ctx.getComputedStyle=()=>({paddingLeft:"22"});
+  ctx.positionBlocks=()=>[prev,final]; // helper binding replaced below
+  ctx.prev=prev;ctx.final=final;
+  run('positionBlocks=()=>[prev,final];characterRect=(b)=>b.rect;');
+  const anchor=run('readAnchor("page",880)');
+  assert.equal(anchor.block,1);
+  assert.equal(anchor.offset,0);
+});
+test("all current built-in sutras validate; empty, duplicate and corrupt data rejected",()=>{
+  const {run,ctx}=appContext();
+  assert.equal(run("validateBuiltinSutras(data).length"),data.length);
+  assert.throws(()=>run("validateBuiltinSutras([])"),/경전 목록/);
+  assert.throws(()=>run("validateBuiltinSutras([data[0],data[0]])"),/검증/);
+  assert.throws(()=>run('validateBuiltinSutras([{...data[0],id:"my-bad"}])'),/검증/);
+  assert.throws(()=>run("validateBuiltinSutras([{...data[0],paragraphs:[{}]}])"),/검증/);
+});
+test("cached data is labeled offline and invalid remote data is rejected",async()=>{
+  const {run,ctx}=appContext(async()=>new Response(JSON.stringify(data),{headers:{"X-Sutra-Offline":"1"}}));
+  const result=await run("loadBuiltinSutras()");
+  assert.equal(result.offline,true);
+  assert.equal(result.list.length,data.length);
+  ctx.fetch=async()=>new Response("[]");
+  await assert.rejects(run("loadBuiltinSutras()"));
+  ctx.fetch=async()=>new Response("oops",{status:503});
+  await assert.rejects(run("loadBuiltinSutras()"));
+});
+test("pending position flush keeps the current scripture ID and logical anchor",()=>{
+  const {run,el}=appContext();
+  el.scrollLeft=880;
+  run('store.set("readingMode","page");current={id:"one"};layoutKey=()=>"layout-A";readAnchor=()=>({block:4,offset:8});');
+  run('updateProgress=()=>{};readAnchor=()=>({block:4,offset:8});onReadingScroll("page");flushPosition();');
+  const pos=run('store.get(POSITION_PREFIX+"one",null)');
+  assert.equal(pos.offset,880);assert.equal(pos.anchor.block,4);assert.equal(pos.progress,1);
+  // Never replace a valid earlier logical anchor with a reflowed pixel coordinate.
+  el.scrollLeft=0;
+  run('layoutKey=()=>"layout-B";flushPosition();current={id:"two"};readingPosition=null;');
+  assert.equal(run('store.get(POSITION_PREFIX+"one",null).offset'),880);
+  assert.equal(run('store.get(POSITION_PREFIX+"two",null)'),null);
+});
+test("invalid network refresh preserves existing built-in and personal entries",async()=>{
+  const {ctx,run}=appContext(async()=>new Response("[]"));
+  ctx.location={pathname:"/upto/",search:""};
+  ctx.history={replaceState:()=>{}};
+  const messages=[];ctx.messages=messages;
+  run('sutras=data.concat([{id:"my-existing",title:"개인 경전"}]);showList=()=>{};toast=m=>messages.push(m);');
+  await run("refreshList()");
+  assert.equal(run("sutras.length"),data.length+1);
+  assert.equal(run('sutras.at(-1).id'),"my-existing");
+  assert.match(messages.at(-1),/유지/);
+});
+function swHarness(source=swSource) {
+  const scope="https://example.test/upto/", maps=new Map(), handlers={}, network=new Map();
+  const key=r=>typeof r==="string"?new URL(r,scope).href:r.url;
+  let offline=false;
+  const fetchImpl=async req=>{
+    if(offline) throw Error("offline");
+    const u=key(req);
+    if(!network.has(u)) return new Response("missing",{status:404});
+    return network.get(u).clone();
+  };
+  const caches={
+    open:async name=>{
+      if(!maps.has(name))maps.set(name,new Map());
+      const map=maps.get(name);
+      return {
+        match:async req=>map.get(key(req))?.clone(),
+        put:async(req,response)=>{map.set(key(req),response.clone());},
+        addAll:async requests=>{
+          const batch=[];
+          for(const req of requests){const res=await fetchImpl(req);if(!res.ok)throw Error("precache failed");batch.push([key(req),res]);}
+          for(const [k,v] of batch)map.set(k,v);
+        }
+      };
+    },
+    keys:async()=>[...maps.keys()],
+    delete:async name=>maps.delete(name),
+  };
+  const ctx=vm.createContext({self:{registration:{scope},addEventListener:(type,handler)=>handlers[type]=handler},
+    caches,fetch:fetchImpl,Response,Request,Headers,URL,console});
+  vm.runInContext(source,ctx);
+  const cacheName=vm.runInContext("CACHE",ctx);
+  const files=vm.runInContext("FILES",ctx);
+  for(const f of files) network.set(key(f),new Response(f==="./"||f==="index.html"?html:
+    f==="data/sutras.json"?JSON.stringify(data):"asset "+f));
+  const lifecycle=async type=>{
+    let promise;handlers[type]({waitUntil:p=>promise=p});await promise;
+  };
+  const request=async (url,options={})=>{
+    const req={url:key(url),method:"GET",mode:"cors",...options};
+    let promise;handlers.fetch({request:req,respondWith:p=>promise=p});
+    return promise?await promise:undefined;
+  };
+  return {scope,maps,network,caches,cacheName,files,lifecycle,request,key,setOffline:value=>offline=value};
+}
+test("release install validates version and all known scripture data",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  assert.equal(h.maps.get(h.cacheName).size,h.files.length);
+  const other=swHarness();
+  other.network.set(other.key("index.html"),new Response(html.replace(/v=\d+/g,"v=1")));
+  await assert.rejects(other.lifecycle("install"),/version mismatch/);
+  assert.equal(other.maps.has(other.cacheName),false);
+});
+test("cache activation removes only older sutra numeric caches",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  for(const k of ["sutra-v1","other-app","sutra-v-not-ours"]) await h.caches.open(k);
+  await h.lifecycle("activate");
+  assert.equal(h.maps.has("sutra-v1"),false);
+  assert.equal(h.maps.has("other-app"),true);
+  assert.equal(h.maps.has("sutra-v-not-ours"),true);
+  assert.equal(h.maps.has(h.cacheName),true);
+});
+test("network refresh updates validated data; invalid response preserves last good data",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  const extra={...data[0],id:"new-regression-test"};
+  h.network.set(h.key("data/sutras.json?refresh=1"),new Response(JSON.stringify([...data,extra])));
+  let r=await h.request("data/sutras.json?refresh=1");
+  assert.equal(r.headers.get("X-Sutra-Offline"),null);
+  assert.equal((await r.json()).length,data.length+1);
+  h.network.set(h.key("data/sutras.json?refresh=2"),new Response("[]"));
+  r=await h.request("data/sutras.json?refresh=2");
+  assert.equal(r.headers.get("X-Sutra-Offline"),"1");
+  assert.equal((await r.json()).length,data.length+1);
+  h.setOffline(true);
+  r=await h.request("data/sutras.json?refresh=3");
+  assert.equal(r.headers.get("X-Sutra-Offline"),"1");
+  assert.equal((await r.json()).length,data.length+1);
+});
+test("offline navigation keeps coherent shell and never substitutes stale different-version asset",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  h.network.set(h.key("?v=999"),new Response("new online shell"));
+  assert.equal(await (await h.request("?v=999",{mode:"navigate"})).text(),"new online shell");
+  h.setOffline(true);
+  assert.equal(await (await h.request("?v=999",{mode:"navigate"})).text(),html);
+  const versionAsset=h.files.find(x=>x.startsWith("app.js?"));
+  assert.equal(await (await h.request(versionAsset)).text(),"asset "+versionAsset);
+  await assert.rejects(h.request("app.js?v=999"),/offline/);
+  assert.equal(await h.request("https://example.test/another-app/app.js"),undefined);
+});
+
+test("data-only cache bump can keep the same versioned app shell",async()=>{
+  const h=swHarness(swSource.replace(/const CACHE = "sutra-v\d+";/,'const CACHE = "sutra-v9999";'));
+  await h.lifecycle("install");
+  assert.equal(h.cacheName,"sutra-v9999");
+  assert.equal(h.maps.get(h.cacheName).size,h.files.length);
+});
