@@ -3,20 +3,85 @@ const store = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
   set: (k, v) => localStorage.setItem(k, JSON.stringify(v)),
 };
-const THEMES = ["light", "sepia", "dark"];
+const THEMES = ["light", "sepia", "dark", "white"];
+const STYLE_DEFAULTS = { family: "sans", weight: "400", leading: 1.75, gap: 1.05, margin: 22, spacing: 0 };
+const FONT_FAMILIES = {
+  sans: '-apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif',
+  serif: '"AppleMyungjo", "Noto Serif KR", "Nanum Myeongjo", serif',
+  mono: 'ui-monospace, "Menlo", "Apple SD Gothic Neo", monospace'
+};
+let libraryTab = "all", libraryQuery = "", librarySort = store.get("librarySort", "default");
+let toastTimer = null;
+function styles() { return { ...STYLE_DEFAULTS, ...store.get("readerStyle", {}) }; }
+function favorites() { return store.get("favorites", []); }
+function bookmarks(id) { return store.get("bookmarks:" + id, []); }
+function toast(message) {
+  clearTimeout(toastTimer);
+  $("toast").textContent = message;
+  $("toast").hidden = false;
+  toastTimer = setTimeout(() => $("toast").hidden = true, 2400);
+}
+function rememberRecent(id) {
+  const ids = store.get("recentSutras", []);
+  store.set("recentSutras", [id, ...ids.filter(x => x !== id)].slice(0, 80));
+}
+function recentIds() {
+  return [...new Set([store.get("last", null), ...store.get("recentSutras", [])].filter(Boolean))];
+}
 let sutras = [];
 let current = null;
 
 function applySettings() {
-  const size = store.get("fs", 20);
-  document.documentElement.style.setProperty("--fs", size + "px");
-  const sizeLabel = $("font-size");
-  if (sizeLabel) sizeLabel.textContent = size + "px";
-  document.documentElement.dataset.theme = store.get("theme", "light");
+  const size = clamp(store.get("fs", 20), 42) || 20;
+  const root = document.documentElement, st = styles();
+  root.style.setProperty("--fs", size + "px");
+  root.style.setProperty("--reading-family", FONT_FAMILIES[st.family] || FONT_FAMILIES.sans);
+  root.style.setProperty("--reading-weight", st.weight === "600" ? "600" : "400");
+  root.style.setProperty("--leading", st.leading);
+  root.style.setProperty("--paragraph-gap", st.gap + "em");
+  root.style.setProperty("--reading-margin", st.margin + "px");
+  root.style.setProperty("--letter-spacing", st.spacing + "em");
+  $("font-size").textContent = size + "px";
+  root.dataset.theme = THEMES.includes(store.get("theme", "light")) ? store.get("theme", "light") : "light";
+  updateChrome();
+}
+function updateChrome() {
+  const root = document.documentElement;
+  root.style.setProperty("--bar-height", $("bar").offsetHeight + "px");
+  root.style.setProperty("--dock-height", ($("reader-dock").offsetHeight || 0) + "px");
+}
+function changeLayoutSetting(key, value) {
+  if (current) flushPosition();
+  const saved = readingPosition;
+  if (key === "fs" || key === "theme") store.set(key, value);
+  else store.set("readerStyle", { ...styles(), [key]: value });
+  applySettings();
+  if (current && key !== "theme") restorePosition(saved);
+}
+function changeMode(next) {
+  if (readingMode() === next) return;
+  if (current) flushPosition();
+  const saved = readingPosition;
+  store.set("readingMode", next);
+  if (current) { applyReadingMode(); restorePosition(saved); }
+}
+function setFocus(active) {
+  if (!current) return;
+  flushPosition();
+  const saved = readingPosition;
+  document.body.classList.toggle("focus-mode", active);
+  $("focus-toggle").setAttribute("aria-pressed", String(active));
+  $("focus-exit").hidden = !active;
+  updateChrome();
+  restorePosition(saved);
 }
 
 function el(tag, props = {}, children = []) {
-  const e = Object.assign(document.createElement(tag), props);
+  const e = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("aria-") || key === "role") e.setAttribute(key, value);
+    else e[key] = value;
+  }
   children.forEach((c) => e.append(c));
   return e;
 }
@@ -46,29 +111,31 @@ function pageOffset(left) {
   return clamp(Math.round(left / width) * width, pageMax());
 }
 function scrollMax() {
-  return document.documentElement.scrollHeight - window.innerHeight;
+  return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
 }
 function readerTop() {
   return Math.max(0, $("bar").getBoundingClientRect().bottom,
     $("font-tools").getBoundingClientRect().bottom);
 }
+function pagePadding() {
+  return parseFloat(getComputedStyle($("app")).paddingLeft) || 0;
+}
 function updatePageHeight() {
-  // The toolbar wraps on narrow iPhones; use its real height, not a
-  // fixed 190px deduction. Reserve room for the existing back button.
+  updateChrome();
   const app = $("app");
   if (readingMode() === "page") {
-    const height = Math.max(80, window.innerHeight - app.offsetTop - 76);
-    app.style.setProperty("--reader-height", height + "px");
-  } else {
-    app.style.removeProperty("--reader-height");
-  }
+    const dock = $("reader-dock").offsetHeight || (document.body.classList.contains("focus-mode") ? 60 : 0);
+    app.style.setProperty("--reader-height", Math.max(80, window.innerHeight - app.offsetTop - dock) + "px");
+  } else app.style.removeProperty("--reader-height");
 }
 function layoutKey() {
   const app = $("app");
   return [readingMode(), window.innerWidth, window.innerHeight,
     app.clientWidth, readingMode() === "page" ? app.clientHeight : 0,
-    $("font-tools").offsetHeight, store.get("fs", 20)].join(":");
+    $("bar").offsetHeight, $("font-tools").offsetHeight, $("reader-dock").offsetHeight,
+    store.get("fs", 20), JSON.stringify(styles()), pagePadding()].join(":");
 }
+
 function characterRect(block, offset) {
   // Each rendered body/original/source block has a single text node.
   const node = block.firstChild;
@@ -84,7 +151,7 @@ function readAnchor(mode, offset) {
   const app = $("app");
   const blocks = positionBlocks();
   const edge = mode === "page"
-    ? app.getBoundingClientRect().left + app.clientLeft + 18
+    ? app.getBoundingClientRect().left + app.clientLeft + pagePadding() - 1
       + offset - app.scrollLeft
     : readerTop() + 1;
   const afterEdge = (r) => !!r && (mode === "page" ? r.right > edge : r.bottom > edge);
@@ -112,7 +179,7 @@ function capturePosition() {
   const mode = readingMode();
   const offset = currentOffset(mode);
   return { id: current.id, mode, offset, anchor: readAnchor(mode, offset),
-    layout: layoutKey() };
+    progress: progressValue(), layout: layoutKey() };
 }
 function writePosition(position) {
   if (!position) return;
@@ -159,7 +226,7 @@ function restorePosition(saved) {
         const rect = characterRect(block, saved.anchor.offset);
         if (rect) {
           if (mode === "page") {
-            const origin = app.getBoundingClientRect().left + app.clientLeft + 20;
+            const origin = app.getBoundingClientRect().left + app.clientLeft + pagePadding();
             const width = app.clientWidth || 1;
             offset = Math.floor((rect.left + app.scrollLeft - origin + 2) / width) * width;
           } else {
@@ -180,6 +247,7 @@ function restorePosition(saved) {
     // even when that anchor falls in the middle of the resulting page.
     if (saved?.anchor) readingPosition.anchor = saved.anchor;
     writePosition(readingPosition);
+    updateProgress();
   } finally {
     restoringPosition = false;
   }
@@ -200,6 +268,7 @@ function onReadingScroll(mode) {
   }
   if (readingPosition && Math.abs(currentOffset(mode) - readingPosition.offset) <= 1) return;
   readingPosition = capturePosition();
+  updateProgress();
   cancelSave();
   // Capture the ID and geometry NOW. The timer must never dereference
   // whatever sutra happens to be open 300ms later.
@@ -210,15 +279,36 @@ function onReadingScroll(mode) {
   }, 300);
 }
 
+function progressValue() {
+  const mode = readingMode(), max = mode === "page" ? pageMax() : scrollMax();
+  return max > 0 ? clamp(currentOffset(mode) / max, 1) : 0;
+}
+function updateProgress() {
+  if (!current) return;
+  const progress = progressValue();
+  if (!progressDragging) $("reader-progress").value = Math.round(progress * 1000);
+  const app = $("app"), width = app.clientWidth || 1;
+  $("progress-label").textContent = readingMode() === "page"
+    ? (Math.round(currentOffset("page") / width) + 1) + "/" + (Math.ceil(pageMax() / width) + 1)
+    : Math.round(progress * 100) + "%";
+  $("page-prev").disabled = currentOffset(readingMode()) <= 1;
+  $("page-next").disabled = currentOffset(readingMode()) >= (readingMode() === "page" ? pageMax() : scrollMax()) - 1;
+}
+let progressDragging = false;
+function jumpProgress(value) {
+  if (!current) return;
+  if (readingMode() === "page") $("app").scrollTo({ left: pageOffset(pageMax() * value), behavior: "auto" });
+  else window.scrollTo({ top: scrollMax() * value, behavior: "auto" });
+  if (!restoringPosition) {
+    readingPosition = capturePosition();
+    writePosition(readingPosition);
+  }
+  updateProgress();
+}
 function applyReadingMode() {
   const mode = readingMode();
-  const pageMode = mode === "page";
   const app = $("app");
-  app.classList.toggle("page-mode", pageMode);
-  $("page-controls").hidden = !pageMode;
-  document.querySelectorAll("#reading-mode-menu [data-mode]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-  });
+  app.classList.toggle("page-mode", mode === "page");
   window.scrollTo(0, 0);
   app.scrollLeft = 0;
   updatePageHeight();
@@ -226,8 +316,12 @@ function applyReadingMode() {
 function movePage(direction) {
   if (!current) return;
   const app = $("app");
-  const step = app.clientWidth;
-  app.scrollTo({ left: pageOffset(pageOffset(app.scrollLeft) + direction * step), behavior: "smooth" });
+  if (readingMode() === "page") {
+    app.scrollTo({ left: pageOffset(pageOffset(app.scrollLeft) + direction * app.clientWidth), behavior: "smooth" });
+  } else {
+    const amount = Math.max(100, window.innerHeight - readerTop() - $("reader-dock").offsetHeight - 30);
+    window.scrollBy({ top: direction * amount, behavior: "smooth" });
+  }
 }
 
 async function refreshList() {
@@ -240,9 +334,11 @@ async function refreshList() {
     if (!response.ok) throw new Error("경전 목록을 불러오지 못했습니다.");
     const latest = await response.json();
     sutras = latest.concat(store.get("mySutras", []));
-    showList();
+    if (!current && $("library-results")) showList();
+    toast("최신 경전 목록을 불러왔습니다.");
   } catch (error) {
     console.warn("경전 목록 새로고침 실패:", error);
+    toast("새로고침에 실패했습니다. 기존 목록을 유지합니다.");
   }
 }
 
@@ -253,92 +349,135 @@ function showList() {
   readingPosition = null;
   current = null;
   $("reader-back").hidden = true;
-  document.body.classList.remove("reading-open");
+  $("reader-dock").hidden = true;
+  $("focus-exit").hidden = true;
+  $("focus-toggle").setAttribute("aria-pressed", "false");
+  document.body.classList.remove("reading-open", "focus-mode");
   history.replaceState(null, "", "#");
   $("title").textContent = "경전 읽기";
   $("back").hidden = true;
   $("tools").hidden = true;
   $("font-tools").hidden = true;
-  $("reading-mode-menu").hidden = true;
-  $("reading-options").setAttribute("aria-expanded", "false");
-  $("page-controls").hidden = true;
   $("app").classList.remove("page-mode");
   $("app").style.removeProperty("--reader-height");
   const app = $("app");
   app.replaceChildren();
+  updateChrome();
 
-  const last = store.get("last", null);
-  const lastSutra = sutras.find((s) => s.id === last);
-  const homeActions = el("div", { className: "home-actions" });
-  const addButton = el("button", { className: "add-sutra", textContent: "＋ 내 경전 추가하기", type: "button" });
+  const intro = el("div", { className: "home-intro" }, [
+    el("div", {}, [el("strong", { textContent: "내 서재" }), el("p", { textContent: "경전 " + sutras.length + "편 · 나만의 독서 공간" })])
+  ]);
+  const actions = el("div", { className: "home-actions" });
+  const addButton = el("button", { className: "add-sutra", textContent: "＋ 경전 추가", type: "button" });
   addButton.onclick = showImportForm;
-  const homeRestart = el("button", {
-    className: "home-restart restart-icon",
-    textContent: "↻",
-    type: "button",
-    title: "앱 새로고침",
-    "aria-label": "앱 새로고침"
-  });
-  homeRestart.onclick = refreshList;
-  const homeOptions = el("button", {
-    className: "home-options",
-    textContent: "옵션",
-    type: "button",
-    "aria-label": "읽기 방식 옵션",
-    "aria-expanded": "false"
-  });
-  const homeModeMenu = el("div", { className: "home-mode-menu", hidden: true });
-  ["scroll", "page"].forEach((mode) => {
-    const option = el("button", {
-      type: "button",
-      textContent: mode === "scroll" ? "스크롤 읽기" : "좌우 넘기기",
-      "aria-pressed": String(store.get("readingMode", "scroll") === mode)
-    });
-    option.onclick = () => {
-      store.set("readingMode", mode);
-      homeModeMenu.querySelectorAll("button").forEach((button, index) => {
-        button.setAttribute("aria-pressed", String((index === 0 ? "scroll" : "page") === mode));
-      });
-      homeModeMenu.hidden = true;
-      homeOptions.setAttribute("aria-expanded", "false");
-    };
-    homeModeMenu.append(option);
-  });
-  homeOptions.onclick = () => {
-    homeModeMenu.hidden = !homeModeMenu.hidden;
-    homeOptions.setAttribute("aria-expanded", String(!homeModeMenu.hidden));
-  };
-  homeActions.append(addButton, homeOptions, homeRestart);
-  app.append(homeActions, homeModeMenu);
-  const folderCreate = el("button", { className: "create-folder", type: "button", textContent: "＋ 폴더 만들기" });
+  const folderCreate = el("button", { className: "create-folder", type: "button", textContent: "＋ 폴더" });
   folderCreate.onclick = createFolder;
-  app.append(folderCreate);
-  if (lastSutra) {
-    app.append(el("div", { className: "group", textContent: "이어 읽기" }));
-    app.append(itemButton(lastSutra, "resume"));
+  const homeOptions = el("button", { className: "home-options", textContent: "설정", type: "button" });
+  homeOptions.onclick = showSettings;
+  const refresh = el("button", { className: "home-restart", textContent: "↻", type: "button", title: "최신 경전 불러오기", "aria-label": "최신 경전 불러오기" });
+  refresh.onclick = refreshList;
+  actions.append(addButton, folderCreate, homeOptions, refresh);
+  const search = el("input", { type: "search", className: "library-search", placeholder: "경전 제목 · 본문 검색", value: libraryQuery, "aria-label": "서재 검색" });
+  const tabs = el("nav", { className: "library-tabs", "aria-label": "서재 분류" });
+  const filterNames = [["all","전체"],["recent","최근 읽기"],["favorites","즐겨찾기"],["personal","내 경전"]];
+  for (const [id,label] of filterNames) {
+    const btn = el("button", { type: "button", textContent: label, "aria-pressed": String(libraryTab === id) });
+    btn.onclick = () => {
+      libraryTab = id;
+      [...tabs.children].forEach((b,i) => b.setAttribute("aria-pressed", String(filterNames[i][0] === id)));
+      renderLibrary(results);
+    };
+    tabs.append(btn);
   }
-  const builtInGroups = {};
-  const personal = sutras.filter((s) => s.id.startsWith("my-"));
-  sutras.filter((s) => !s.id.startsWith("my-")).forEach((s) => (builtInGroups[s.group] ??= []).push(s));
-  for (const [g, list] of Object.entries(builtInGroups)) {
-    app.append(el("div", { className: "group", textContent: g }));
-    list.forEach((s) => app.append(itemButton(s)));
-  }
-  const folders = store.get("myFolders", []);
-  const unfiled = personal.filter((s) => !s.folderId || !folders.some((f) => f.id === s.folderId));
-  if (unfiled.length) {
-    app.append(el("div", { className: "group", textContent: "내 경전" }));
-    unfiled.forEach((s) => app.append(itemButton(s)));
-  }
-  folders.forEach((folder) => {
-    const contents = personal.filter((s) => s.folderId === folder.id);
-    app.append(el("div", { className: "group folder-heading", textContent: "▰ " + folder.name + " · " + contents.length }));
-    contents.forEach((s) => app.append(itemButton(s)));
-  });
-  app.append(el("div", { className: "note", textContent: "현재는 샘플 경전만 들어 있습니다. 한글대장경 본문은 이용 조건을 확인한 뒤 추가할 예정입니다." }));
+  const results = el("section", { id: "library-results" });
+  search.oninput = () => { libraryQuery = search.value; renderLibrary(results); };
+  app.append(intro, actions, search, tabs, results);
+  renderLibrary(results);
   window.scrollTo(0, 0);
 }
-
+function filterSutra(s, query) {
+  if (!query) return true;
+  return (s.title + " " + (s.subtitle || "") + " " + (s.source || "") + " " +
+    s.paragraphs.map(p => (p.ko || "") + " " + (p.orig || "")).join(" ")).toLocaleLowerCase().includes(query);
+}
+function renderLibrary(container = $("library-results")) {
+  if (!container) return;
+  container.replaceChildren();
+  const q = libraryQuery.trim().toLocaleLowerCase();
+  const recents = recentIds(), fav = favorites();
+  const folders = store.get("myFolders", []);
+  let list = sutras.filter(s => filterSutra(s, q));
+  if (libraryTab === "recent") list = list.filter(s => recents.includes(s.id));
+  if (libraryTab === "favorites") list = list.filter(s => fav.includes(s.id));
+  if (libraryTab === "personal") list = list.filter(s => s.id.startsWith("my-"));
+  if (librarySort === "title") list.sort((a,b) => a.title.localeCompare(b.title,"ko"));
+  else if (librarySort === "recent" || libraryTab === "recent") list.sort((a,b) => (recents.indexOf(a.id) < 0 ? 999 : recents.indexOf(a.id)) - (recents.indexOf(b.id) < 0 ? 999 : recents.indexOf(b.id)));
+  else if (librarySort === "new") list.reverse();
+  const sort = el("select", { "aria-label": "서재 정렬" });
+  [["default","기본 순서"],["title","제목순"],["recent","최근 읽은 순"],["new","최근 추가순"]].forEach(([value,textContent]) => sort.append(el("option", { value,textContent })));
+  sort.value = librarySort;
+  sort.onchange = () => { librarySort = sort.value; store.set("librarySort", librarySort); renderLibrary(container); };
+  container.append(el("div", { className: "library-sort" }, [el("span", { textContent: list.length + "편" }),sort]));
+  if (libraryTab === "all" && !q) {
+    const last = sutras.find(s => s.id === store.get("last",null));
+    if (last) container.append(el("section", { className: "continue-card" }, [
+      el("div", { className: "group", textContent: "이어 읽기" }), itemButton(last, "resume")
+    ]));
+  }
+  function group(label, entries, folder = null) {
+    const details = el("details", { className:"library-group", open: true });
+    const key = folder ? folder.id : label;
+    if (!q && libraryTab === "all") details.open = !store.get("collapsedGroups", []).includes(key);
+    details.ontoggle = () => {
+      if (q || libraryTab !== "all" || !details.isConnected) return;
+      const collapsed = store.get("collapsedGroups", []).filter(x => x !== key);
+      if (!details.open) collapsed.push(key);
+      store.set("collapsedGroups", collapsed);
+    };
+    details.append(el("summary", {}, [el("span",{className:"group-name",textContent:label}),el("span",{textContent:String(entries.length)})]));
+    if (folder) {
+      const rename = el("button",{type:"button",textContent:"이름 변경"});
+      rename.onclick = () => renameFolder(folder);
+      const remove = el("button",{type:"button",textContent:"폴더 삭제"});
+      remove.onclick = () => deleteFolder(folder);
+      details.append(el("div",{className:"folder-actions"},[rename,remove]));
+    }
+    details.append(entries.length ? el("div",{className:"group-content"},entries.map(s=>itemButton(s))) : el("div",{className:"empty",textContent:"비어 있는 폴더입니다."}));
+    container.append(details);
+  }
+  if (q || libraryTab === "favorites" || libraryTab === "recent") {
+    if (list.length) container.append(el("div",{className:"group-content"},list.map(s=>itemButton(s))));
+    else container.append(el("div",{className:"empty",textContent:q ? "검색 결과가 없습니다." : "아직 표시할 경전이 없습니다."}));
+    return;
+  }
+  const builtIn = new Map();
+  list.filter(s=>!s.id.startsWith("my-")).forEach(s => {
+    const k = s.group || "기타 경전";
+    if (!builtIn.has(k)) builtIn.set(k,[]);
+    builtIn.get(k).push(s);
+  });
+  for (const [name,entries] of builtIn) group(name,entries);
+  const personal = list.filter(s=>s.id.startsWith("my-"));
+  const unfiled = personal.filter(s=>!s.folderId || !folders.some(f=>f.id===s.folderId));
+  if (unfiled.length || libraryTab === "personal") group("내 경전",unfiled);
+  folders.forEach(f=>group(f.name, personal.filter(s=>s.folderId===f.id),f));
+}
+function renameFolder(folder) {
+  const name = prompt("폴더 이름을 입력해 주세요.",folder.name)?.trim();
+  if (!name || name===folder.name) return;
+  const folders=store.get("myFolders",[]);
+  if (folders.some(f=>f.id!==folder.id && f.name.toLowerCase()===name.toLowerCase())) return toast("같은 이름의 폴더가 있습니다.");
+  store.set("myFolders",folders.map(f=>f.id===folder.id?{...f,name}:f));
+  renderLibrary();
+}
+function deleteFolder(folder) {
+  if (!confirm("폴더를 삭제할까요? 경전은 삭제하지 않고 내 경전으로 이동합니다.")) return;
+  store.set("myFolders",store.get("myFolders",[]).filter(f=>f.id!==folder.id));
+  const personal=store.get("mySutras",[]).map(s=>s.folderId===folder.id?{...s,folderId:null}:s);
+  store.set("mySutras",personal);
+  sutras=sutras.filter(s=>!s.id.startsWith("my-")).concat(personal);
+  renderLibrary();
+}
 
 function createFolder() {
   const name = prompt("새 폴더 이름을 입력해 주세요.");
@@ -352,6 +491,8 @@ function createFolder() {
   }
   folders.push({ id: "folder-" + Date.now(), name: clean });
   store.set("myFolders", folders);
+  libraryTab = "personal";
+  libraryQuery = "";
   showList();
 }
 
@@ -364,19 +505,25 @@ function showImportForm() {
   const titleInput = el("input", { type: "text", placeholder: "경전 제목", className: "import-title", maxLength: 100 });
   const sourceInput = el("input", { type: "text", placeholder: "출처 또는 메모 (선택)", className: "import-source", maxLength: 300 });
   const fileInput = el("input", { type: "file", accept: ".txt,text/plain", className: "import-file" });
+  const encoding = el("select", { "aria-label": "텍스트 파일 인코딩" });
+  [["auto","자동 인코딩"],["utf-8","UTF-8"],["euc-kr","EUC-KR / CP949"],["utf-16le","UTF-16 LE"],["utf-16be","UTF-16 BE"],["shift_jis","Shift-JIS"],["big5","Big5"]].forEach(([value,textContent])=>encoding.append(el("option",{value,textContent})));
+  const folder = el("select",{"aria-label":"저장할 폴더"});
+  folder.append(el("option",{value:"",textContent:"내 경전 (폴더 없음)"}));
+  store.get("myFolders",[]).forEach(f=>folder.append(el("option",{value:f.id,textContent:f.name})));
   const bodyInput = el("textarea", { placeholder: "여기에 경전 본문을 붙여넣으세요. 빈 줄로 문단을 나누면 읽기 화면에서도 문단별로 표시됩니다.", className: "import-body", rows: 12 });
   const actions = el("div", { className: "import-actions" });
   const cancel = el("button", { type: "button", textContent: "취소" });
   const save = el("button", { type: "button", textContent: "저장하고 읽기" });
   cancel.onclick = showList;
-  fileInput.onchange = async () => {
+  const readFile = async () => {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
     try {
       const buffer = await file.arrayBuffer();
       const bytes = new Uint8Array(buffer);
       let decoded;
-      if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      if (encoding.value !== "auto") decoded = new TextDecoder(encoding.value, { fatal:true }).decode(buffer);
+      else if (bytes[0] === 0xff && bytes[1] === 0xfe) {
         decoded = new TextDecoder("utf-16le").decode(buffer);
       } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
         decoded = new TextDecoder("utf-16be").decode(buffer);
@@ -393,6 +540,8 @@ function showImportForm() {
       alert("파일을 읽지 못했습니다. 텍스트를 직접 복사해 붙여넣어 주세요.");
     }
   };
+  fileInput.onchange = readFile;
+  encoding.onchange = readFile;
   save.onclick = () => {
     const title = titleInput.value.trim();
     const raw = bodyInput.value.trim();
@@ -410,7 +559,8 @@ function showImportForm() {
     const paragraphs = parts.map((ko) => ({ ko }));
     const added = store.get("mySutras", []);
     const s = {
-      id: "my-" + Date.now(),
+      id: "my-" + (globalThis.crypto?.randomUUID?.() || Date.now()),
+      folderId: folder.value || null,
       group: "내 경전",
       title,
       subtitle: paragraphs.length + "개 문단",
@@ -418,73 +568,86 @@ function showImportForm() {
       paragraphs
     };
     added.push(s);
-    store.set("mySutras", added);
+    try { store.set("mySutras", added); } catch { alert("저장 공간이 부족합니다. 본문을 복사해 보관한 뒤 파일을 줄여 주세요."); return; }
     sutras.push(s);
     openSutra(s.id);
   };
   actions.append(cancel, save);
-  panel.append(titleInput, sourceInput, fileInput, bodyInput, actions);
+  panel.append(titleInput, sourceInput, el("label",{textContent:"저장할 폴더"}),folder, el("label",{textContent:"텍스트 파일 인코딩"}),encoding,fileInput, bodyInput, actions);
   app.replaceChildren(panel);
   titleInput.focus();
 }
 
 function itemButton(s, cls = "") {
-  const b = el("button", { className: "item " + cls }, [s.title, el("small", { textContent: s.subtitle || "" })]);
-  if (!s.id.startsWith("my-")) {
-    b.onclick = () => openSutra(s.id);
-    return b;
+  const saved = store.get(POSITION_PREFIX + s.id, null);
+  const b = el("button", { className: "item " + cls, type:"button" }, [
+    s.title, el("small", { textContent: s.subtitle || "" })
+  ]);
+  const pct = Math.round(clamp(saved?.progress || 0,1)*100);
+  if (saved) {
+    const bar=el("span",{className:"mini-progress"},[el("i")]);
+    bar.firstChild.style.width=pct+"%";
+    b.append(el("small",{className:"row-progress"},[bar,pct+"% 읽음"]));
   }
+  b.onclick = () => openSutra(s.id);
+  const row = el("div", { className: "item-row" }, [b]);
+  const fav = el("button", { className:"favorite", type:"button", "aria-label":s.title+" 즐겨찾기", "aria-pressed":String(favorites().includes(s.id)), textContent:favorites().includes(s.id)?"★":"☆" });
+  fav.onclick = () => {
+    const ids=favorites(), exists=ids.includes(s.id);
+    store.set("favorites",exists?ids.filter(x=>x!==s.id):[...ids,s.id]);
+    renderLibrary();
+  };
+  row.append(fav);
+  if (!s.id.startsWith("my-")) return row;
 
-  const row = el("div", { className: "personal-row" }, [b]);
   const more = el("button", {
-    className: "sutra-more",
-    type: "button",
-    textContent: "⋯",
-    title: "경전 메뉴",
-    "aria-label": s.title + " 메뉴",
-    "aria-expanded": "false"
+    className: "sutra-more", type: "button", textContent: "⋯", title: "경전 메뉴",
+    "aria-label": s.title + " 메뉴", "aria-expanded": "false"
   });
   const menu = el("div", { className: "sutra-menu", hidden: true });
   const moveLabel = el("div", { className: "move-label", textContent: "폴더로 이동" });
   const folderSelect = el("select", { className: "move-folder", "aria-label": "경전을 이동할 폴더" });
   folderSelect.append(el("option", { value: "", textContent: "내 경전 (폴더 없음)" }));
-  store.get("myFolders", []).forEach((folder) => {
-    folderSelect.append(el("option", { value: folder.id, textContent: folder.name }));
-  });
+  store.get("myFolders", []).forEach(folder => folderSelect.append(el("option", { value:folder.id,textContent:folder.name })));
   folderSelect.value = s.folderId || "";
   folderSelect.onchange = () => {
     const saved = store.get("mySutras", []);
-    const target = saved.find((item) => item.id === s.id);
+    const target = saved.find(item => item.id === s.id);
     if (target) target.folderId = folderSelect.value || null;
     store.set("mySutras", saved);
     s.folderId = folderSelect.value || null;
-    showList();
+    renderLibrary();
   };
-  const remove = el("button", {
-    className: "delete-sutra",
-    type: "button",
-    textContent: "삭제"
-  });
-
-  b.onclick = () => openSutra(s.id);
+  const rename = el("button",{type:"button",textContent:"제목 변경"});
+  rename.onclick=()=>{
+    const title=prompt("경전 제목",s.title)?.trim();
+    if (!title) return;
+    const personal=store.get("mySutras",[]);
+    const target=personal.find(x=>x.id===s.id);
+    if (target) target.title=title;
+    store.set("mySutras",personal); s.title=title; renderLibrary();
+  };
+  const exportBtn=el("button",{type:"button",textContent:"텍스트 내보내기"});
+  exportBtn.onclick=()=>downloadText(s.title+".txt",s.title+"\n\n"+s.paragraphs.map(p=>[p.ko,p.orig].filter(Boolean).join("\n")).join("\n\n"));
+  const remove = el("button", { className:"delete-sutra", type:"button", textContent:"삭제" });
   more.onclick = () => {
-    const willOpen = menu.hidden;
-    document.querySelectorAll(".sutra-menu").forEach((item) => { item.hidden = true; });
-    document.querySelectorAll(".sutra-more").forEach((item) => item.setAttribute("aria-expanded", "false"));
-    menu.hidden = !willOpen;
-    more.setAttribute("aria-expanded", String(willOpen));
+    const willOpen=menu.hidden;
+    document.querySelectorAll(".sutra-menu").forEach(item=>item.hidden=true);
+    document.querySelectorAll(".sutra-more").forEach(item=>item.setAttribute("aria-expanded","false"));
+    menu.hidden=!willOpen;
+    more.setAttribute("aria-expanded",String(willOpen));
   };
   remove.onclick = () => {
-    if (!confirm("「" + s.title + "」 경전을 삭제할까요?")) return;
-    const remaining = store.get("mySutras", []).filter((item) => item.id !== s.id);
-    store.set("mySutras", remaining);
-    sutras = sutras.filter((item) => item.id !== s.id);
-    if (store.get("last", null) === s.id) store.set("last", null);
-    showList();
+    if (!confirm("「"+s.title+"」 경전을 삭제할까요?")) return;
+    store.set("mySutras",store.get("mySutras",[]).filter(item=>item.id!==s.id));
+    sutras=sutras.filter(item=>item.id!==s.id);
+    if (store.get("last",null)===s.id) store.set("last",null);
+    store.set("favorites",favorites().filter(id=>id!==s.id));
+    store.set("recentSutras",recentIds().filter(id=>id!==s.id));
+    renderLibrary();
   };
-
-  menu.append(moveLabel, folderSelect, remove);
-  row.append(more, menu);
+  menu.append(moveLabel,folderSelect,rename,exportBtn,remove);
+  row.append(more,menu);
   return row;
 }
 
@@ -497,15 +660,16 @@ function openSutra(id) {
   readingPosition = null;
   current = s;
   $("reader-back").hidden = false;
+  $("reader-dock").hidden = false;
   document.body.classList.add("reading-open");
   store.set("last", id);
+  rememberRecent(id);
   history.replaceState(null, "", "#" + id);
   $("title").textContent = s.title;
   $("back").hidden = false;
   $("tools").hidden = false;
   $("font-tools").hidden = false;
-  $("reading-mode-menu").hidden = true;
-  $("reading-options").setAttribute("aria-expanded", "false");
+  updateChrome();
   const box = el("article", { className: "text" });
   s.paragraphs.forEach((p) => {
     box.append(el("p", { textContent: p.ko }));
@@ -529,7 +693,7 @@ function openSutra(id) {
 
 let swipeStart = null;
 document.addEventListener("touchstart", (event) => {
-  if (!current || event.touches.length !== 1) {
+  if (!current || !$("app").contains(event.target) || event.touches.length !== 1) {
     swipeStart = null;
     return;
   }
@@ -550,16 +714,22 @@ document.addEventListener("touchend", (event) => {
   swipeStart = null;
 
   if ($("app").classList.contains("page-mode")) {
-    if (Math.abs(dx) > 40 && Math.abs(dy) < 90) {
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dy) < 90 && !window.getSelection()?.toString()) {
       const width = $("app").clientWidth;
       const target = pageOffset(pageOffset(startLeft) + (dx < 0 ? width : -width));
       $("app").scrollTo({ left: target, behavior: "smooth" });
     }
     return;
   }
-  if (startedAtLeftEdge && dx >= 90 && Math.abs(dy) <= 70) showList();
+  if (startedAtLeftEdge && dx >= 90 && Math.abs(dy) <= 70 && !window.getSelection()?.toString()) showList();
 }, { passive: true });
 
+document.addEventListener("keydown",event=>{
+  if(!current || $("panel").open || event.altKey || event.ctrlKey || event.metaKey || /INPUT|TEXTAREA|SELECT|BUTTON/.test(event.target.tagName)) return;
+  if(readingMode()==="page" && ["ArrowLeft","ArrowRight","PageUp","PageDown"].includes(event.key)) {
+    event.preventDefault();movePage(["ArrowLeft","PageUp"].includes(event.key)?-1:1);
+  }
+});
 window.addEventListener("scroll", () => onReadingScroll("scroll"), { passive: true });
 $("app").addEventListener("scroll", () => onReadingScroll("page"), { passive: true });
 window.addEventListener("resize", scheduleLayoutRestore);
@@ -569,6 +739,8 @@ if ("ResizeObserver" in window) {
   const observer = new ResizeObserver(scheduleLayoutRestore);
   observer.observe($("font-tools"));
   observer.observe($("app"));
+  observer.observe($("bar"));
+  observer.observe($("reader-dock"));
 }
 window.addEventListener("pagehide", flushPosition);
 window.addEventListener("pageshow", scheduleLayoutRestore);
@@ -580,26 +752,24 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
 $("back").onclick = showList;
 $("reader-back").onclick = showList;
-$("reading-options").onclick = () => {
-  const menu = $("reading-mode-menu");
-  menu.hidden = !menu.hidden;
-  $("reading-options").setAttribute("aria-expanded", String(!menu.hidden));
-};
-$("reading-mode-menu").querySelectorAll("[data-mode]").forEach((button) => {
-  button.onclick = () => {
-    const oldMode = store.get("readingMode", "scroll");
-    const nextMode = button.dataset.mode;
-    flushPosition();
-    const saved = readingPosition;
-    store.set("readingMode", nextMode);
-    $("reading-mode-menu").hidden = true;
-    $("reading-options").setAttribute("aria-expanded", "false");
-    if (oldMode !== nextMode) {
-      applyReadingMode();
-      restorePosition(saved);
-    }
-  };
+$("reading-options").onclick = showSettings;
+$("dock-settings").onclick = showSettings;
+$("focus-toggle").onclick = () => setFocus(true);
+$("focus-exit").onclick = () => setFocus(false);
+$("reader-progress").addEventListener("input", () => {
+  progressDragging = true;
+  $("progress-label").textContent = Math.round(Number($("reader-progress").value) / 10) + "%";
 });
+$("reader-progress").addEventListener("change", () => {
+  progressDragging = false;
+  jumpProgress(Number($("reader-progress").value) / 1000);
+});
+$("reader-progress").addEventListener("pointercancel", () => { progressDragging=false; updateProgress(); });
+$("reader-search").onclick = showReaderSearch;
+$("bookmark-add").onclick = addBookmark;
+$("bookmark-list").onclick = showBookmarks;
+$("panel-close").onclick = () => $("panel").close();
+
 $("page-prev").onclick = () => movePage(-1);
 $("page-next").onclick = () => movePage(1);
 $("restart-reading").addEventListener("click", (event) => {
@@ -618,7 +788,7 @@ $("restart-reading").addEventListener("click", (event) => {
 function changeFontSize(delta) {
   flushPosition();
   const saved = readingPosition;
-  store.set("fs", Math.max(14, Math.min(36, store.get("fs", 20) + delta)));
+  store.set("fs", Math.max(12, Math.min(42, store.get("fs", 20) + delta)));
   applySettings();
   if (current) restorePosition(saved);
 }
@@ -630,10 +800,162 @@ $("theme").onclick = () => {
   applySettings();
 };
 
+function openPanel(title, content) {
+  const panel=$("panel");
+  $("panel-title").textContent=title;
+  $("panel-body").replaceChildren(content);
+  if (!panel.open) panel.showModal();
+}
+function showSettings() {
+  const content=el("div");
+  function selectSetting(label,key,values,value,callback=changeLayoutSetting) {
+    const select=el("select",{"aria-label":label});
+    values.forEach(([value,textContent])=>select.append(el("option",{value,textContent})));
+    select.value=value;
+    select.onchange=()=>callback(key,select.value);
+    content.append(el("label",{className:"setting-row"},[el("span",{textContent:label}),select]));
+  }
+  function rangeSetting(label,key,min,max,step,value,unit) {
+    const slider=el("input",{type:"range",min:String(min),max:String(max),step:String(step),value:String(value),"aria-label":label});
+    const number=el("small",{className:"setting-value",textContent:value+unit});
+    slider.oninput=()=>number.textContent=slider.value+unit;
+    slider.onchange=()=>changeLayoutSetting(key,Number(slider.value));
+    content.append(el("label",{className:"setting-row"},[el("span",{},[label,number]),slider]));
+  }
+  const st=styles();
+  selectSetting("읽기 방식","mode",[["scroll","세로 스크롤"],["page","좌우 페이지"]],readingMode(),(_key,value)=>changeMode(value));
+  selectSetting("화면 색상","theme",[["light","연한 녹색"],["white","흰색"],["sepia","종이색"],["dark","야간"]],store.get("theme","light"));
+  selectSetting("글꼴","family",[["sans","고딕"],["serif","명조"],["mono","고정폭"]],st.family);
+  selectSetting("글자 굵기","weight",[["400","보통"],["600","굵게"]],st.weight);
+  rangeSetting("글자 크기","fs",12,42,1,store.get("fs",20),"px");
+  rangeSetting("줄 간격","leading",1.2,2.5,0.05,st.leading,"배");
+  rangeSetting("문단 간격","gap",0,2.2,0.05,st.gap,"em");
+  rangeSetting("좌우 여백","margin",10,46,2,st.margin,"px");
+  rangeSetting("글자 간격","spacing",0,0.12,0.01,st.spacing,"em");
+  const reset=el("button",{type:"button",className:"panel-button",textContent:"읽기 설정 초기화"});
+  reset.onclick=()=>{
+    if (!confirm("글자와 색상, 읽기 방식을 기본값으로 되돌릴까요? 경전과 읽던 위치는 유지됩니다.")) return;
+    if (current) flushPosition();
+    const saved=readingPosition;
+    store.set("readerStyle",STYLE_DEFAULTS);store.set("fs",20);store.set("theme","light");store.set("readingMode","scroll");
+    applySettings();
+    if (current) {applyReadingMode();restorePosition(saved);}
+    showSettings();
+  };
+  content.append(reset);
+  if (!current) {
+    const exportBtn=el("button",{type:"button",className:"panel-button",textContent:"내 경전 백업 파일 저장"});
+    exportBtn.onclick=exportBackup;
+    const restoreBtn=el("button",{type:"button",className:"panel-button",textContent:"백업에서 내 경전 가져오기"});
+    const file=el("input",{type:"file",accept:".json,application/json",hidden:true});
+    file.onchange=async()=>{if(file.files[0]) await restoreBackup(file.files[0]);file.value="";};
+    restoreBtn.onclick=()=>file.click();
+    content.append(el("p",{className:"panel-hint",textContent:"개인 경전과 폴더는 이 기기에 저장됩니다. 앱을 삭제하거나 웹사이트 데이터를 지우기 전에 백업해 주세요."}),exportBtn,restoreBtn,file);
+  }
+  openPanel("읽기 설정",content);
+}
+function downloadText(name,text,type="text/plain;charset=utf-8") {
+  const url=URL.createObjectURL(new Blob([text],{type}));
+  const a=el("a",{href:url,download:name.replace(/[\\/:*?"<>|]/g,"_")});
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+function exportBackup() {
+  const personal=store.get("mySutras",[]),folders=store.get("myFolders",[]);
+  const data={format:"sutra-personal-backup",version:1,personal,folders};
+  downloadText("경전-개인서재-"+new Date().toISOString().slice(0,10)+".json",JSON.stringify(data,null,2),"application/json");
+}
+async function restoreBackup(file) {
+  try {
+    const data=JSON.parse(await file.text());
+    if(data.format!=="sutra-personal-backup"||data.version!==1||!Array.isArray(data.personal)||!Array.isArray(data.folders)) throw Error("지원하지 않는 백업 파일입니다.");
+    const validFolders=data.folders.every(f=>f && typeof f.id==="string" && f.id.startsWith("folder-") && typeof f.name==="string" && f.name.trim());
+    const validPersonal=data.personal.every(s=>s && typeof s.id==="string" && s.id.startsWith("my-") && typeof s.title==="string" && s.title.trim() &&
+      Array.isArray(s.paragraphs) && s.paragraphs.length && s.paragraphs.every(p=>p&&typeof p.ko==="string"&&(p.orig==null||typeof p.orig==="string")));
+    if(!validFolders||!validPersonal) throw Error("백업 파일의 데이터 형식이 올바르지 않습니다.");
+    const oldFolders=store.get("myFolders",[]),oldPersonal=store.get("mySutras",[]);
+    const folders=[...oldFolders],personal=[...oldPersonal];
+    let added=0;
+    for(const folder of data.folders) if(!folders.some(f=>f.id===folder.id)) folders.push({id:folder.id,name:folder.name});
+    for(const s of data.personal) if(!personal.some(x=>x.id===s.id)) {
+      personal.push({ id:s.id,title:s.title,group:"내 경전",subtitle:typeof s.subtitle==="string"?s.subtitle:s.paragraphs.length+"개 문단",
+        source:typeof s.source==="string"?s.source:"사용자가 직접 추가한 경전입니다.",folderId:folders.some(f=>f.id===s.folderId)?s.folderId:null,
+        paragraphs:s.paragraphs.map(p=>({ko:p.ko,...(p.orig?{orig:p.orig}:{})})) }); added++;
+    }
+    if(!confirm("새 개인 경전 "+added+"편과 폴더를 가져올까요? 기존 경전은 덮어쓰지 않습니다.")) return;
+    try { store.set("myFolders",folders);store.set("mySutras",personal); }
+    catch(e) {store.set("myFolders",oldFolders);store.set("mySutras",oldPersonal);throw Error("저장 공간이 부족합니다. 기존 데이터는 보존했습니다.");}
+    sutras=sutras.filter(s=>!s.id.startsWith("my-")).concat(personal);
+    $("panel").close();libraryTab="personal";libraryQuery="";showList();toast(added+"편을 가져왔습니다.");
+  } catch(e) {alert(e.message||"백업을 읽지 못했습니다.");}
+}
+function jumpToAnchor(anchor) {
+  if (!current) return;
+  const id=current.id;
+  if ($("panel").open) $("panel").close();
+  requestAnimationFrame(()=>{
+    if(current?.id!==id) return;
+    restorePosition({id,mode:"anchor",offset:0,anchor});
+  });
+}
+function showReaderSearch() {
+  if (!current) return;
+  const box=el("div"), input=el("input",{type:"search",className:"panel-search",placeholder:"찾을 단어 또는 구절", "aria-label":"본문 검색어"});
+  const result=el("div",{className:"search-results"});
+  function render() {
+    result.replaceChildren();
+    const q=input.value.trim().toLocaleLowerCase();
+    if(!q) {result.append(el("p",{className:"panel-hint",textContent:"한글 풀이와 한문 원문에서 검색합니다."}));return;}
+    let matches=0;
+    positionBlocks().forEach((block,i)=>{
+      const text=block.textContent,l=text.toLocaleLowerCase(),idx=l.indexOf(q);
+      if(idx<0) return;
+      let from=0,match;
+      while((match=l.indexOf(q,from))!==-1) {
+        matches++;
+        if(matches<=100) {
+          const snippet=(match>25?"…":"")+text.slice(Math.max(0,match-25),match+q.length+38)+(match+q.length+38<text.length?"…":"");
+          const b=el("button",{type:"button",className:"panel-button"},[snippet,el("small",{textContent:(block.classList.contains("orig")?"한문 원문":"본문")+" · "+(i+1)+"번째 구역"})]);
+          const offset=match;
+          b.onclick=()=>jumpToAnchor({block:i,offset});
+          result.append(b);
+        }
+        from=match+Math.max(1,q.length);
+      }
+    });
+    result.prepend(el("p",{className:"panel-hint",textContent:matches?(matches+"개 일치"+(matches>100?" · 처음 100개 표시":"")):"검색 결과가 없습니다."}));
+  }
+  input.oninput=render;box.append(input,result);render();openPanel("본문 검색",box);
+}
+function addBookmark() {
+  if(!current) return;
+  flushPosition();
+  const pos=readingPosition||capturePosition(), anchor=pos.anchor;
+  const block=positionBlocks()[anchor.block]?.textContent||current.title;
+  const snippet=block.slice(anchor.offset,anchor.offset+75).replace(/\s+/g," ");
+  const list=bookmarks(current.id);
+  if(list.some(b=>b.anchor.block===anchor.block&&b.anchor.offset===anchor.offset)) {toast("이미 이 위치에 책갈피가 있습니다.");return;}
+  list.push({id:globalThis.crypto?.randomUUID?.()||String(Date.now()),anchor:{...anchor},snippet,date:Date.now()});
+  store.set("bookmarks:"+current.id,list);toast("책갈피를 저장했습니다.");
+}
+function showBookmarks() {
+  if(!current) return;
+  const box=el("div"),list=bookmarks(current.id);
+  if(!list.length) box.append(el("p",{className:"panel-hint",textContent:"아직 책갈피가 없습니다. 읽기 화면의 책갈피 버튼으로 위치를 저장하세요."}));
+  list.forEach(b=>{
+    const jump=el("button",{type:"button",className:"panel-button"},[b.snippet||"책갈피",el("small",{textContent:new Date(b.date).toLocaleDateString("ko-KR")})]);
+    jump.onclick=()=>jumpToAnchor(b.anchor);
+    const remove=el("button",{type:"button",className:"panel-button",textContent:"삭제","aria-label":"이 책갈피 삭제"});
+    remove.onclick=()=>{store.set("bookmarks:"+current.id,bookmarks(current.id).filter(x=>x.id!==b.id));showBookmarks();};
+    box.append(el("div",{className:"bookmark-row"},[jump,remove]));
+  });
+  openPanel("책갈피 목록",box);
+}
+
 applySettings();
-fetch("data/sutras.json").then((r) => r.json()).then((d) => {
+fetch("data/sutras.json").then((r) => { if(!r.ok) throw Error("경전 목록 오류"); return r.json(); }).then((d) => {
   sutras = d.concat(store.get("mySutras", []));
   const hash = location.hash.slice(1);
   hash && sutras.some((s) => s.id === hash) ? openSutra(hash) : showList();
-});
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+}).catch(error=>{console.warn(error);sutras=store.get("mySutras",[]);showList();toast("기본 경전을 불러오지 못했습니다. 새로고침해 주세요.");});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.warn);
