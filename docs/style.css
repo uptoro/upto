@@ -141,3 +141,33 @@ body.reading-open #app-version { display:none; }
   #reader-dock .reader-actions { flex:1.2; }
   .reader-actions button { min-height:42px; }
 }
+
+/* V62 — softer corners without changing reader geometry or list density. */
+.home-actions button, .action-button, .create-folder,
+.library-search, .library-tabs button, #font-tools button,
+.folder-actions button, .import-actions button, .panel-search {
+  border-radius:999px;
+}
+.home-actions .home-restart, #bar button, .progress-row button, .favorite, .sutra-more, .panel-head button {
+  border-radius:50%;
+}
+#bar button, .progress-row button { background:var(--accent-soft); }
+#tools { gap:5px; }
+.continue-card { border-radius:22px; }
+.group-content { border-radius:21px; }
+.library-group summary { border-radius:14px; }
+.item-row:first-child .item { border-top-left-radius:20px; }
+.item-row:last-child .item { border-bottom-left-radius:20px; }
+.sutra-menu, .empty { border-radius:20px; }
+.sutra-menu button, .sutra-menu select, .setting-row select { border-radius:14px; }
+#reader-dock { border-radius:23px 23px 0 0; box-shadow:0 -3px 16px rgba(0,0,0,.045); }
+.reader-actions button { border-radius:15px; }
+#panel { border-radius:28px; }
+.panel-button, .import-panel input, .import-panel select, .import-panel textarea { border-radius:17px; }
+@media (hover:hover) {
+  .home-actions button:not(.add-sutra):hover, .library-group summary:hover,
+  .reader-actions button:hover, .item:hover, .favorite:hover, .sutra-more:hover {
+    background:var(--accent-soft);
+  }
+}
+button:not(:disabled):active { opacity:.84; }
