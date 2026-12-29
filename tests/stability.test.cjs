@@ -472,3 +472,72 @@ test("stop, stale callbacks and engine errors cannot restart speech",()=>{
   assert.equal(hints.length,2);
   assert.equal(run("narration"),null);
 });
+
+function bilingualContext() {
+  const env=audioContext();
+  const chinese={lang:"zh-TW",name:"Local Chinese",localService:true};
+  env.engine.getVoices=()=>[{lang:"zh-CN",localService:false},env.voice,chinese];
+  return {...env,chinese};
+}
+test("original uses a local Chinese voice without requiring a Korean voice",()=>{
+  const {run,engine,chinese,spoken}=bilingualContext();
+  engine.getVoices=()=>[chinese];
+  run('listenParagraph("orig")');
+  assert.equal(spoken[0].voice,chinese);
+  assert.equal(spoken[0].text,"原文");
+  spoken[0].onend();
+  assert.equal(spoken.length,1);
+});
+test("both finishes all original chunks before switching to Korean exactly once",()=>{
+  const {run,spoken,chinese,voice}=bilingualContext();
+  run('current.paragraphs[1].orig="文".repeat(160);listenParagraph("both")');
+  assert.equal(spoken.length,1);
+  spoken[0].onend();spoken[0].onend();
+  assert.equal(spoken.length,2);
+  spoken[1].onend();
+  assert.deepEqual(spoken.map(x=>x.voice),[chinese,chinese,voice]);
+  assert.equal(spoken[2].text,"둘째 풀이");
+  spoken[2].onend();
+  assert.equal(run("narration"),null);
+  assert.equal(run("readingPosition.anchor.block"),2);
+});
+test("missing original or remote-only Chinese blocks both without partial playback",()=>{
+  const {run,engine,spoken,hints,voice}=bilingualContext();
+  run('listenParagraph("both",0);listenParagraph("orig",0)');
+  engine.getVoices=()=>[voice,{lang:"zh_CN",localService:false}];
+  run('listenParagraph("both");listenParagraph("orig")');
+  assert.equal(spoken.length,0);
+  assert.match(hints[0],/원문/);
+  assert.match(hints[2],/중국어/);
+  assert.equal(hints.length,4);
+});
+test("stopping during Chinese prevents queued Korean and stale events",()=>{
+  const {run,spoken}=bilingualContext();
+  run('listenParagraph("both");chooseSpeech()');
+  spoken[0].onend();
+  assert.equal(spoken.length,1);
+  assert.equal(run("narration"),null);
+});
+test("chooser refreshes installed voices, needs explicit click and releases listener",()=>{
+  const {run,ctx,engine,spoken,voice,chinese,el}=bilingualContext();
+  let changed,closed,box;
+  ctx.document.createElement=()=>({append(...kids){this.lastChild=kids.at(-1);this.children=kids},setAttribute(){}});
+  ctx.show=(_,content)=>box=content;
+  engine.addEventListener=(_,fn)=>changed=fn;
+  engine.removeEventListener=(_,fn)=>{assert.equal(fn,changed);changed=null};
+  el.addEventListener=(_,fn)=>closed=fn;
+  el.close=()=>closed();
+  engine.getVoices=()=>[];
+  run("openPanel=show;chooseSpeech()");
+  const [,ko,orig,both]=box.children;
+  assert.ok(ko.disabled&&orig.disabled&&both.disabled);
+  engine.getVoices=()=>[voice,chinese];
+  changed();
+  assert.ok(!ko.disabled&&!orig.disabled&&!both.disabled);
+  assert.match(orig.lastChild.textContent,/Local Chinese/);
+  assert.equal(spoken.length,0);
+  both.onclick();
+  assert.equal(changed,null);
+  assert.equal(spoken[0].voice,chinese);
+  run("stopNarration()");
+});

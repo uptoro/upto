@@ -269,3 +269,9 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 @media (orientation:landscape) and (max-height:480px) and (max-width:700px) {
   #reader-dock .reader-actions { flex:1.8; gap:1px; }
 }
+
+.speech-options .panel-button { font-weight:650; }
+.speech-options .panel-button small { font-weight:400; line-height:1.5; }
+.speech-options .panel-button:disabled { color:var(--muted); border-style:dashed; cursor:default; }
+.speech-options .panel-button:enabled { background:var(--accent-soft); color:var(--accent); }
+.speech-options .panel-button:last-child { text-align:center; background:transparent; }

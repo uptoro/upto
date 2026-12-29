@@ -980,7 +980,7 @@ function speechButton(active, number) {
   button.setAttribute("data-playing", String(active));
   button.firstElementChild.textContent = active ? "■" : "▶";
   button.lastChild.textContent = active ? "정지" : "듣기";
-  button.setAttribute("aria-label", active ? number + "문단 듣기 정지" : "현재 문단 한글 풀이 듣기");
+  button.setAttribute("aria-label", active ? number + "문단 듣기 정지" : "현재 문단 듣기 선택");
 }
 function stopNarration(cancel = true) {
   const session = narration;
@@ -992,26 +992,90 @@ function stopNarration(cancel = true) {
     try { session.engine.cancel(); } catch { /* Already unavailable. */ }
   }
 }
-function speechHint(message) {
-  openPanel("한글 풀이 듣기", el("p", {className:"panel-hint",textContent:message}));
+const speechModes = [
+  {id:"ko", label:"한글 풀이", fields:["ko"]},
+  {id:"orig", label:"한문 원문", fields:["orig"]},
+  {id:"both", label:"둘 다 · 한문 → 한글", fields:["orig","ko"]}
+];
+function speechOptions(paragraph) {
+  const engine = window.speechSynthesis;
+  const supported = engine?.getVoices && engine.speak && engine.cancel && window.SpeechSynthesisUtterance;
+  let voices = [];
+  if (supported) {
+    try { voices = engine.getVoices().filter(v => v.localService === true); }
+    catch { /* Recheck on voiceschanged or manual refresh. */ }
+  }
+  const tracks = {
+    ko: {text:paragraph.ko.trim(), language:"한국어",
+      voice:voices.find(v => /^ko(?:[-_]|$)/i.test(v.lang))},
+    orig: {text:paragraph.orig?.trim(), language:"중국어",
+      voice:voices.find(v => /^(zh|cmn|yue)(?:[-_]|$)/i.test(v.lang))}
+  };
+  const options = speechModes.map(mode => {
+    const queue = mode.fields.map(field => tracks[field]);
+    const missing = queue.find(t => !t.voice);
+    let reason = "";
+    if (mode.fields.includes("orig") && !tracks.orig.text) reason = "이 문단에는 한문 원문이 없습니다.";
+    else if (mode.fields.includes("ko") && !tracks.ko.text) reason = "이 문단에는 한글 풀이가 없습니다.";
+    else if (!supported) reason = "이 브라우저는 음성 읽기를 지원하지 않습니다.";
+    else if (missing) reason = missing.language + " 기기 음성을 찾지 못했습니다.";
+    return {...mode,queue,reason};
+  });
+  return {engine,options};
 }
-function listenParagraph() {
+function speechHint(message) {
+  openPanel("문단 듣기", el("p", {className:"panel-hint",textContent:message}));
+}
+function chooseSpeech() {
   if (narration) return stopNarration();
   if (!current) return;
   flushPosition();
   const index = outlineIndex(passageOutline(current), readingPosition?.anchor?.block ?? 0);
-  const text = current.paragraphs[index]?.ko.trim();
-  if (!text) return toast("이 문단에 한글 풀이가 없습니다.");
+  const paragraph = current.paragraphs[index];
+  const panel = $("panel"), box = el("div",{className:"speech-options"});
+  const buttons = speechModes.map(({id,label}) => {
+    const button = el("button",{type:"button",className:"panel-button"},[label,el("small")]);
+    button.onclick = () => {
+      panel.close();
+      listenParagraph(id,index);
+    };
+    return button;
+  });
+  const note = el("p",{className:"panel-hint",role:"status"});
+  const refresh = el("button",{type:"button",className:"panel-button",textContent:"기기 음성 다시 확인"});
+  function update() {
+    const {options} = speechOptions(paragraph);
+    options.forEach(({reason,queue},i) => {
+      buttons[i].disabled = !!reason;
+      buttons[i].lastChild.textContent = reason || queue.map(t =>
+        t.language + " · " + (t.voice.name || t.voice.lang) + " (" + t.voice.lang + ")").join(" → ");
+    });
+    note.textContent = options.some(o => o.queue.some(t => t.text && !t.voice))
+      ? "기기 설정에서 필요한 음성을 설치한 뒤 다시 확인해 주세요. 온라인 음성은 사용하지 않습니다."
+      : "기기에 설치된 음성만 사용합니다.";
+  }
+  refresh.onclick = update;
+  box.append(el("p",{className:"panel-hint",textContent:"한문은 중국어 발음으로 읽습니다. 한국식 한자 독음과 다릅니다."}),
+    ...buttons,note,refresh);
+  update();
+  openPanel((index+1)+"문단 듣기",box);
   const engine = window.speechSynthesis;
-  if (!engine?.getVoices || !engine.speak || !engine.cancel || !window.SpeechSynthesisUtterance)
-    return speechHint("이 브라우저는 음성 읽기를 지원하지 않습니다. 다른 브라우저에서 열어 주세요.");
-  let voices;
-  try { voices = engine.getVoices(); } catch { voices = []; }
-  if (!voices.length)
-    return speechHint("기기 음성 목록을 불러오지 못했습니다. 잠시 후 듣기를 다시 누르거나 기기의 음성 설정을 확인해 주세요.");
-  const voice = voices.find(v => v.localService === true && /^ko(?:[-_]|$)/i.test(v.lang));
-  if (!voice)
-    return speechHint("기기에 설치된 한국어 음성을 찾지 못했습니다. 기기 설정에서 한국어 음성을 내려받은 뒤 다시 시도해 주세요. 온라인 음성은 사용하지 않습니다.");
+  engine?.addEventListener?.("voiceschanged",update);
+  panel.addEventListener("close",()=>engine?.removeEventListener?.("voiceschanged",update),{once:true});
+}
+function listenParagraph(mode="ko",index) {
+  if (narration) return stopNarration();
+  if (!current) return;
+  if (index == null) {
+    flushPosition();
+    index = outlineIndex(passageOutline(current), readingPosition?.anchor?.block ?? 0);
+  }
+  const paragraph = current.paragraphs[index];
+  if (!paragraph) return;
+  // Recheck local availability at the user gesture before sending any text.
+  const {engine,options} = speechOptions(paragraph);
+  const {queue,reason} = options.find(o => o.id === mode);
+  if (reason) return speechHint(reason);
 
   const session = narration = {engine};
   const fail = () => {
@@ -1020,10 +1084,13 @@ function listenParagraph() {
     toast("음성을 재생하지 못했습니다. 기기 음성을 확인해 주세요.");
   };
   // Bound each utterance, preferring natural breaks within this paragraph.
-  let rest = text;
+  let rest = "", voice;
   function speakNext() {
     if (session !== narration) return;
-    if (!rest) return stopNarration(false);
+    if (!rest) {
+      if (!queue.length) return stopNarration(false);
+      ({text:rest,voice} = queue.shift());
+    }
     let end = Math.min(rest.length, 140);
     if (end < rest.length) {
       const boundary = rest.slice(0,end).search(/\s+\S*$/u);
@@ -1051,7 +1118,7 @@ function listenParagraph() {
 }
 
 let swipeStart = null;
-$("listen").onclick = listenParagraph;
+$("listen").onclick = chooseSpeech;
 window.addEventListener("pagehide", () => stopNarration());
 document.addEventListener("touchstart", (event) => {
   if (!current || !$("app").contains(event.target) || event.touches.length !== 1) {
