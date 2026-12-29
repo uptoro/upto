@@ -233,3 +233,33 @@ button:not(:disabled):active { opacity:.84; }
 .toc-main span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .toc-orig { background:var(--bg); color:var(--accent); border:1px solid var(--line); }
 .toc-line button:focus-visible { outline-offset:-3px; }
+
+/* V68 — safe-area-aware reader controls; keep column stride consistent. */
+body.reading-open {
+  --safe-reading-margin: max(var(--reading-margin), calc(env(safe-area-inset-left, 0px) + 8px), calc(env(safe-area-inset-right, 0px) + 8px));
+}
+body.reading-open #app { padding-inline:var(--safe-reading-margin); }
+#app.page-mode .text { column-gap:calc(2 * var(--safe-reading-margin, var(--reading-margin))); }
+body.reading-open #bar { padding-left:max(12px,calc(env(safe-area-inset-left, 0px) + 8px)); padding-right:max(12px,calc(env(safe-area-inset-right, 0px) + 8px)); }
+#font-tools, #reader-dock { padding-left:max(12px,calc(env(safe-area-inset-left, 0px) + 8px)); padding-right:max(12px,calc(env(safe-area-inset-right, 0px) + 8px)); }
+#font-tools button, .progress-row button { min-width:44px; min-height:44px; }
+#reader-dock .progress-row, #reader-dock .reader-actions { min-width:0; }
+#reader-dock .reader-actions button { min-height:44px; white-space:normal; overflow-wrap:anywhere; line-height:1.2; }
+#focus-exit { min-height:44px; right:calc(env(safe-area-inset-right, 0px) + 12px); }
+body.focus-mode #app { padding-bottom:var(--focus-reserve, 64px); }
+body.focus-mode #app.page-mode { padding-bottom:12px; }
+body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
+#panel {
+  width:min(540px,calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 20px));
+  max-height:min(82dvh,760px,calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 20px));
+}
+.toc-main { min-height:44px; }
+@media (max-width:350px) {
+  #font-tools { gap:4px; padding-inline:max(6px,env(safe-area-inset-left, 0px),env(safe-area-inset-right, 0px)); }
+  #font-tools button { padding-inline:6px; }
+}
+@media (orientation:landscape) and (max-height:480px) {
+  #reader-dock { gap:8px; }
+  #reader-dock .progress-row { flex:1; }
+  #reader-dock .reader-actions { flex:1.35; }
+}
