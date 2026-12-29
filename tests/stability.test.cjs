@@ -422,7 +422,7 @@ function audioContext() {
   const engine={getVoices:()=>[{lang:"ko",localService:false},voice],
     speak:part=>spoken.push(part),cancel:()=>spoken.at(-1)?.onerror()};
   ctx.window={speechSynthesis:engine,SpeechSynthesisUtterance:class {constructor(text){this.text=text}}};
-  Object.assign(el,{firstElementChild:{},lastChild:{},setAttribute(k,v){this[k]=v}});
+  Object.assign(el,{querySelectorAll:()=>[],firstElementChild:{},lastChild:{},setAttribute(k,v){this[k]=v}});
   ctx.hint=msg=>hints.push(msg);
   run('speechHint=toast=hint;flushPosition=()=>{};current={paragraphs:[{ko:"첫 문단"},{ko:"둘째 풀이",orig:"原文"},{ko:"다음"}]};readingPosition={anchor:{block:2}}');
   return {ctx,run,el,spoken,hints,engine,voice,store};
@@ -1048,4 +1048,67 @@ test("quota error rolls back only keys written by this restore",()=>{
   ctx.localStorage.setItem=(k,v)=>{if(k==="theme") throw Error("full");old(k,v)};
   assert.throws(()=>run("applyBackup(restorePlan(file))"));
   assert.deepEqual([...store],[["favorites",'["old"]'],["unrelated","keep"]]);
+});
+
+function viewContext(book) {
+  const env=appContext(), {ctx,run}=env;
+  const blocks=[], notice={}, select={}, article={dataset:{},querySelectorAll:()=>blocks,querySelector:()=>notice};
+  for(const p of book.paragraphs) {
+    const parentElement={};
+    for(const field of p.orig ? ["ko","orig"] : ["ko"]) {
+      blocks.push({parentElement,textContent:p[field],classList:{contains:name=>name==="orig"&&field==="orig"}});
+    }
+  }
+  const app={querySelector:()=>article,querySelectorAll:()=>blocks};
+  ctx.document.getElementById=id=>id==="app"?app:select;
+  ctx.book=book;
+  run('current=book;flushPosition=()=>{};restorePosition=p=>readingPosition=p;toast=()=>{}');
+  return {...env,blocks,notice,select};
+}
+test("all built-ins retain canonical block order, content and anchor pairs across views",()=>{
+  for(const book of data) {
+    const {run,blocks,select,notice}=viewContext(book);
+    const original=blocks.map(b=>b.textContent);
+    run('applyTextView("orig")');
+    const originals=book.paragraphs.filter(p=>p.orig);
+    assert.equal(select.disabled,!originals.length);
+    assert.equal(blocks.filter(b=>!b.hidden).length,originals.length||book.paragraphs.length);
+    assert.equal(!notice.hidden,!!originals.length&&originals.length!==book.paragraphs.length);
+    const rows=run("passageOutline(current)");
+    for (const r of rows) if(r.orig!==null)
+      assert.equal(run('visibleAnchor({block:'+r.ko+',offset:1}).block'),r.orig);
+    run('applyTextView("ko")');
+    assert.equal(blocks.filter(b=>!b.hidden).length,book.paragraphs.length);
+    for(const r of rows) if(r.orig!==null)
+      assert.equal(run('visibleAnchor({block:'+r.orig+',offset:1}).block'),r.ko);
+    run('applyTextView("both")');
+    assert.deepEqual(blocks.map(b=>b.textContent),original);
+    assert.ok(blocks.every(b=>!b.hidden));
+  }
+});
+test("switching and revealing a hidden bookmark keep the saved preference and character offset",()=>{
+  const {run,blocks,store}=viewContext(data[0]);
+  run('readingPosition={anchor:{block:2,offset:5}};changeTextView("orig")');
+  assert.equal(blocks[2].hidden,true);
+  assert.equal(run("visibleAnchor(readingPosition.anchor).block"),3);
+  assert.equal(run("readingPosition.anchor.offset"),5);
+  run('revealBlock(2)');
+  assert.equal(blocks[2].hidden,false);
+  assert.equal(store.get("textView"),'"orig"');
+  assert.equal(run('visibleAnchor(readingPosition.anchor).offset'),5);
+});
+test("personal books without originals stay readable and do not reset the global preference",()=>{
+  const {run,store,select,blocks}=viewContext({paragraphs:[{ko:"개인 글"}]});
+  run('store.set("textView","orig");applyTextView("orig")');
+  assert.equal(select.value,"ko");
+  assert.equal(select.disabled,true);
+  assert.equal(blocks[0].hidden,false);
+  assert.equal(store.get("textView"),'"orig"');
+});
+test("full backup round trips view choice and rejects unknown values",()=>{
+  const a=backupEnv(),b=backupEnv();
+  b.ctx.file=a.run('store.set("textView","ko");fullBackup()');
+  b.run('applyBackup(restorePlan(file))');
+  assert.equal(b.store.get("textView"),'"ko"');
+  assert.throws(()=>b.run('file.settings.textView="invalid";restorePlan(file)'));
 });
