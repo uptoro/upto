@@ -1311,3 +1311,60 @@ test("bookmark metadata round trips in v2 and local edits win conflicts",()=>{
   assert.equal(b.run('bookmarks("heart")[0].name'),"기기");
   assert.throws(()=>b.run('file.books.find(s=>s.id==="heart").bookmarks[0].color="bad";restorePlan(file)'));
 });
+
+test("notes edit per paragraph without touching text, progress or shared links",()=>{
+  const {run,store}=backupEnv();
+  const before=run('const book=data[0],key=inkAnchors(book)[1];JSON.stringify(book)');
+  store.set("readingPosition:heart",'{"offset":17}');
+  run('saveMemo(book,key,undefined,"초안");saveMemo(book,key,memoList(book)[0],"내 생각\\n두 줄")');
+  assert.equal(run("memoList(book).length"),1);
+  assert.equal(run('searchMemos(sutras,"두 줄")[0].row.number'),2);
+  assert.equal(run('searchMemos(sutras,"초안").length'),0);
+  assert.equal(run('searchMemos(sutras,book.paragraphs[1].orig)[0].book.id'),"heart");
+  assert.equal(run('JSON.stringify(book)'),before);
+  assert.equal(run('passageURL(book,2)'),"https://uptoro.github.io/upto/#passage/heart/2");
+  assert.equal(store.get("readingPosition:heart"),'{"offset":17}');
+});
+test("private notes remain scoped through insertion and detached notes are still readable",()=>{
+  const {run}=backupEnv();
+  run('const b={id:"my-test",title:"개인",paragraphs:[{ko:"구절"}]},k=inkAnchors(b)[0];saveMemo(b,k,undefined,"나의 기록");b.paragraphs.unshift({ko:"추가"})');
+  assert.equal(run('searchMemos([b],"개인")[0].row.number'),2);
+  assert.equal(run('memoList(data[0]).length'),0);
+  assert.equal(run('b.paragraphs.pop();searchMemos([b],"기록")[0].row'),undefined);
+});
+test("stale, blank, oversize or quota-blocked edits keep earlier memo",()=>{
+  const {ctx,run}=backupEnv();
+  run('const b=data[0],k=inkAnchors(b)[0];saveMemo(b,k,undefined,"기존");const previous=memoList(b)[0]');
+  assert.throws(()=>run('saveMemo(b,k,undefined,"변경")'));
+  assert.throws(()=>run('saveMemo(b,k,previous,"   ")'));
+  assert.throws(()=>run('saveMemo(b,k,previous,"가".repeat(5001))'));
+  ctx.localStorage.setItem=()=>{throw Error("quota")};
+  assert.throws(()=>run('saveMemo(b,k,previous,"다른 글")'));
+  assert.equal(run('memoList(b)[0].text'),"기존");
+});
+test("v2 memo-only backup preserves local conflicts and accepts older files",()=>{
+  const a=backupEnv(),b=backupEnv();
+  a.run('saveMemo(data[0],inkAnchors(data[0])[2],undefined,"백업 글")');
+  b.ctx.file=JSON.parse(a.run('JSON.stringify(fullBackup())'));
+  assert.equal(b.run('const p=restorePlan(file);p.counts.memos'),1);
+  b.run('applyBackup(p)');
+  assert.equal(b.run('restorePlan(file).changes.length'),0);
+  b.run('saveMemo(data[0],inkAnchors(data[0])[2],memoList(data[0])[0],"새 글")');
+  assert.equal(b.run('restorePlan(file).counts.skipped'),1);
+  assert.equal(b.run('memoList(data[0])[0].text'),"새 글");
+  assert.throws(()=>b.run('file.books[0].memos[0].text=5;restorePlan(file)'));
+  assert.equal(b.run('delete file.books[0].memos;restorePlan(file).counts.memos'),0);
+});
+test("memo editor warns on discard and renders plain user input",()=>{
+  const {run,ctx}=backupEnv();
+  ctx.document.createElement=()=>({children:[],append(...items){this.children.push(...items)},setAttribute(){},focus(){}});
+  ctx.openPanel=(_,box)=>ctx.box=box;
+  ctx.confirm=()=>false;
+  run('editMemo(data[0],passageOutline(data[0])[0],inkAnchors(data[0])[0],()=>{})');
+  const input=ctx.box.children[2].children[1];
+  input.value="<b>내 글</b>";
+  assert.equal(run('leaveMemo()'),false);
+  ctx.box.children[5].children[1].onclick();
+  assert.equal(run('memoList(data[0])[0].text'),input.value);
+  assert.equal(run('leaveMemo()'),true);
+});
