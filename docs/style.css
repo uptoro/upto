@@ -321,3 +321,8 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 #audio-track #audio-follow { min-width:62px; font-size:11px; line-height:1.35; }
 #audio-track #audio-follow[aria-pressed="true"] { background:var(--accent); color:var(--bg); }
 #audio-number { display:block; color:inherit; font-variant-numeric:tabular-nums; }
+
+.speech-options .audio-resume:enabled {
+  color:var(--bg); background:var(--accent); padding:12px 14px;
+}
+.speech-options .audio-resume:enabled small { color:inherit; }

@@ -1158,6 +1158,43 @@ function speechOptions(paragraph) {
 function speechHint(message) {
   openPanel("문단 듣기", el("p", {className:"panel-hint",textContent:message}));
 }
+// Audio checkpoints never write to the visual reading position or store text.
+const AUDIO_PREFIX = "audioPosition:";
+const unsavedAudio = new Map();
+function checkpointAudio(session,index,field,offset=0) {
+  const book = session.book;
+  if (!book.id || session !== narration || current !== book) return;
+  const key = AUDIO_PREFIX + book.id;
+  const point = {index,field,offset,mode:session.mode,count:book.paragraphs.length,
+    length:book.paragraphs[index]?.[field]?.length || 0};
+  try {
+    store.set(key,point);
+    unsavedAudio.delete(key);
+  } catch {
+    unsavedAudio.set(key,point);
+    if (!session.warned) toast("저장 공간을 확인해 주세요. 이어듣기는 이 창에서만 유지됩니다.");
+    session.warned = true;
+  }
+}
+function audioPoint(book) {
+  const key = AUDIO_PREFIX + book.id;
+  const saved = unsavedAudio.get(key) || store.get(key,null);
+  if (!saved || saved.count !== book.paragraphs.length) return null;
+  const {index,mode,field,offset,length} = saved;
+  const choice = speechModes.find(m=>m.id===mode);
+  if (!choice?.fields.includes(field) || !Number.isInteger(index) || index<0 ||
+      index>saved.count || !Number.isInteger(offset) || offset<0) return null;
+  if (index===saved.count) return offset===0 ? {done:true} : null;
+  const text = book.paragraphs[index][field] || "";
+  if (length!==text.length || (offset && (offset>=text.trimEnd().length ||
+      /[\uDC00-\uDFFF]/.test(text[offset])))) return null;
+  return {index,mode,field,offset};
+}
+function resumeOptions(options,point) {
+  // In bilingual mode the original may already have finished.
+  const remaining = point.mode==="both" && point.field==="ko" ? "ko" : point.mode;
+  return options.find(o=>o.id===remaining);
+}
 function chooseSpeech() {
   if (narration) return stopNarration();
   if (!current) return;
@@ -1177,6 +1214,14 @@ function chooseSpeech() {
       el("small",{textContent:"강조된 구절이 화면 밖에 있으면 그 위치로 이동합니다."})
     ])
   ]);
+  const saved = audioPoint(current);
+  const resume = saved && !saved.done ? el("button",{
+    type:"button",className:"panel-button audio-resume"
+  },["이어듣기 · "+(saved.index+1)+"문단",el("small")]) : null;
+  if (resume) resume.onclick = () => {
+    panel.close();
+    listenParagraph(saved.mode,saved.index,continuous.checked,follow.checked,saved);
+  };
   const buttons = speechModes.map(({id,label}) => {
     const button = el("button",{type:"button",className:"panel-button"},[label,el("small")]);
     button.onclick = () => {
@@ -1209,6 +1254,13 @@ function chooseSpeech() {
   }
   function update() {
     const {options,tracks} = speechOptions(paragraph);
+    if (resume) {
+      const {reason} = resumeOptions(speechOptions(current.paragraphs[saved.index]).options,saved);
+      resume.disabled = !!reason;
+      const language = saved.field==="orig" ? "한문 원문" : "한글 풀이";
+      resume.lastChild.textContent = reason || language + (saved.offset ? " · 듣던 구간부터" : " · 처음부터")
+        + (saved.mode==="both" ? " (둘 다)" : "");
+    }
     for (const [field,select] of Object.entries(selectors)) {
       const {voices,unavailable} = tracks[field];
       const title = !voices.length ? "기기 음성 없음" : "자동 선택";
@@ -1229,7 +1281,11 @@ function chooseSpeech() {
       : "기기에 설치된 음성만 사용합니다.";
   }
   refresh.onclick = update;
-  box.append(autoplay,followRow,el("p",{className:"panel-hint",textContent:"한문은 중국어 발음으로 읽습니다. 한국식 한자 독음과 다릅니다."}),
+  const hint = saved?.done ? "마지막 문단까지 들었습니다." :
+    "재생을 시작하면 경전별로 듣던 구간이 이 기기에 저장됩니다.";
+  box.append(autoplay,followRow,resume || el("p",{className:"panel-hint",textContent:hint}),
+    el("p",{className:"panel-hint",textContent:"현재 "+(index+1)+"문단에서 듣기"}),
+    el("p",{className:"panel-hint",textContent:"한문은 중국어 발음으로 읽습니다. 한국식 한자 독음과 다릅니다."}),
     ...buttons,settings,note,refresh);
   update();
   openPanel((index+1)+"문단 듣기",box);
@@ -1248,7 +1304,7 @@ function finishContinuous() {
     stay,browse
   ]));
 }
-function listenParagraph(mode="ko",index,continuous=false,follow=false) {
+function listenParagraph(mode="ko",index,continuous=false,follow=false,resume=null) {
   if (narration) return stopNarration();
   if (!current) return;
   if (index == null) {
@@ -1259,7 +1315,7 @@ function listenParagraph(mode="ko",index,continuous=false,follow=false) {
   if (!paragraph) return;
   // Recheck local availability at the user gesture before sending any text.
   const {engine,options} = speechOptions(paragraph);
-  const {queue,reason} = options.find(o => o.id === mode);
+  const {queue,reason} = resume ? resumeOptions(options,resume) : options.find(o => o.id === mode);
   if (reason) return speechHint(reason);
 
   const session = narration = {engine,index,mode,continuous,follow,book:current,paused:false,next:speakNext,
@@ -1299,6 +1355,10 @@ function listenParagraph(mode="ko",index,continuous=false,follow=false) {
       }
       ({text:rest,voice,field} = queue.shift());
       source = current.paragraphs[session.index][field].trimEnd();
+      if (resume) {
+        rest = source.slice(resume.offset).trimStart();
+        resume = null;
+      }
     }
     let end = retryLength || Math.min(rest.length, 140);
     if (!retryLength && end < rest.length) {
@@ -1311,7 +1371,11 @@ function listenParagraph(mode="ko",index,continuous=false,follow=false) {
       // Use the actual chunk start, including leading whitespace in the source.
       const offset = retryLength ? session.lastOffset : source.length - rest.length;
       session.lastOffset = offset;
-      part.onstart = () => markSpokenBlock(session,part,field,offset);
+      part.onstart = () => {
+        if (session !== narration || session.part !== part || session.paused) return;
+        checkpointAudio(session,session.index,field,offset);
+        markSpokenBlock(session,part,field,offset);
+      };
       rest = rest.slice(end).trimStart();
       part.voice = voice;
       part.lang = voice.lang;
@@ -1321,6 +1385,9 @@ function listenParagraph(mode="ko",index,continuous=false,follow=false) {
         if (session !== narration || session.part !== part) return;
         clearTimeout(session.timer);
         session.part = null;
+        if (rest) checkpointAudio(session,session.index,field,source.length-rest.length);
+        else if (queue.length) checkpointAudio(session,session.index,queue[0].field);
+        else checkpointAudio(session,session.index+1,mode==="ko" ? "ko" : "orig");
         if (!rest) clearSpokenBlock(session);
         if (!rest && !queue.length && !session.continuous) return stopNarration(false);
         speakNext();
