@@ -311,3 +311,13 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 }
 .speech-continuous input { flex:none; width:21px; height:21px; margin:0; }
 .speech-continuous small { display:block; margin-top:3px; font-size:12px; line-height:1.5; font-weight:400; color:var(--muted); }
+
+.speech-continuous + .speech-continuous { margin-top:5px; }
+.text p.spoken-block {
+  background:var(--accent-soft); color:var(--fg); border-radius:9px;
+  box-shadow:0 0 0 3px var(--accent-soft), -5px 0 0 2px var(--accent);
+  -webkit-box-decoration-break:clone; box-decoration-break:clone;
+}
+#audio-track #audio-follow { min-width:62px; font-size:11px; line-height:1.35; }
+#audio-track #audio-follow[aria-pressed="true"] { background:var(--accent); color:var(--bg); }
+#audio-number { display:block; color:inherit; font-variant-numeric:tabular-nums; }
