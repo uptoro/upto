@@ -529,7 +529,8 @@ test("chooser refreshes installed voices, needs explicit click and releases list
   el.close=()=>closed();
   engine.getVoices=()=>[];
   run("openPanel=show;chooseSpeech()");
-  const [autoplay,follow,,ko,orig,both]=box.children;
+  const [autoplay,follow]=box.children;
+  const [ko,orig,both]=box.children.filter(c=>c.className==="panel-button");
   assert.equal(autoplay.children[0].checked,false);
   assert.equal(follow.children[0].checked,false);
   assert.ok(ko.disabled&&orig.disabled&&both.disabled);
@@ -730,7 +731,11 @@ test("continuous Korean follows the entire library in order and stops at each bo
   panels.at(-1).content.children[2].onclick();
   assert.equal(ctx.browseCount,1);
   assert.equal(spoken.length,count);
-  assert.equal(store.size,0);
+  assert.equal(store.size,data.length);
+  for (const book of data) {
+    const point=JSON.parse(store.get("audioPosition:"+book.id));
+    assert.equal(point.index,book.paragraphs.length);
+  }
 });
 test("continuous both completes both languages at the selected rate before moving",()=>{
   const {run,spoken,voice,chinese,panels}=continuousContext();
@@ -874,4 +879,90 @@ test("manual navigation retains follow and stale starts do not reactivate old bl
   assert.equal(nodes["audio-number"].textContent,"2 / 3");
   run("stopNarration()");
   assert.equal(marked.size,0);
+});
+
+function resumeContext() {
+  const env=syncContext();
+  const {run,ctx,nodes}=env;
+  run('current.id="one";current.paragraphs[1].ko="  "+"가".repeat(140)+"  나머지 풀이"');
+  ctx.document.createElement=()=>({
+    append(...items){this.children=(this.children||[]).concat(items);this.lastChild=items.at(-1)},
+    replaceChildren(...items){this.children=items},setAttribute(){}
+  });
+  nodes.panel={close(){},addEventListener(){}};
+  ctx.present=(_,box)=>env.box=box;
+  run("openPanel=present");
+  env.chooser=()=>{
+    run("chooseSpeech()");
+    return env.box.children.find(c=>c.className?.includes("audio-resume"));
+  };
+  return env;
+}
+test("fresh session resumes a stopped chunk only on tap, retaining visual progress and bookmarks",()=>{
+  const a=resumeContext();
+  a.store.set("readingPosition:one",JSON.stringify({anchor:{block:0,offset:8}}));
+  a.store.set("bookmarks:one","[]");
+  a.run('listenParagraph("ko",1,true)');
+  a.spoken[0].onstart();a.spoken[0].onend();a.spoken[1].onstart();
+  a.run("stopNarration()");
+  a.spoken[1].onend();
+  const b=resumeContext();
+  for(const [key,value] of a.store) b.store.set(key,value);
+  b.run("readingPosition={anchor:{block:0,offset:8}}");
+  const resume=b.chooser();
+  assert.equal(b.spoken.length,0);
+  assert.equal(resume.disabled,false);
+  assert.match(resume.children[0],/2문단/);
+  resume.onclick();
+  assert.equal(b.spoken[0].text,"나머지 풀이");
+  b.spoken[0].onstart();
+  assert.equal(b.run("narration.anchor.offset"),144);
+  assert.equal(b.run("narration.continuous"),false);
+  assert.equal(b.run("readingPosition.anchor.block"),0);
+  assert.equal(b.moves.length,0);
+  assert.equal(b.store.get("readingPosition:one"),a.store.get("readingPosition:one"));
+  assert.equal(b.store.get("bookmarks:one"),"[]");
+  assert.doesNotMatch(b.store.get("audioPosition:one"),/풀이|가/);
+  b.spoken[0].onend();
+  assert.equal(b.run("audioPoint(current).index"),2);
+});
+test("resuming bilingual explanation skips completed original, then restores both on next paragraph",()=>{
+  const a=resumeContext();
+  a.run('current.paragraphs[2].orig="末";listenParagraph("both",1)');
+  a.spoken[0].onend();
+  a.run("stopNarration()");
+  const button=a.chooser();
+  a.box.children[0].children[0].checked=true;
+  button.onclick();
+  assert.equal(a.spoken[2].voice,a.voice);
+  a.spoken[2].onend();a.spoken[3].onend();
+  assert.equal(a.spoken[4].voice,a.chinese);
+  assert.equal(a.spoken[4].text,"末");
+  a.run("stopNarration()");
+});
+test("audio records are isolated, completed or invalid positions cannot replay automatically",()=>{
+  const a=resumeContext();
+  a.run('listenParagraph("ko",2)');
+  a.spoken[0].onend();
+  assert.equal(a.run('audioPoint(current).done'),true);
+  assert.equal(a.chooser(),undefined);
+  a.run('current.id="two"');
+  assert.equal(a.run("audioPoint(current)"),null);
+  for (const bad of ["{", "null", '{"index":-1,"count":3,"field":"ko","mode":"ko","offset":0}', '{"index":0,"count":3,"length":4,"field":"ko","mode":"ko","offset":900}']) {
+    a.store.set("audioPosition:two",bad);
+    assert.equal(a.chooser(),undefined);
+  }
+  assert.equal(a.spoken.length,1);
+});
+test("storage failure keeps session checkpoint and missing local voice disables resume",()=>{
+  const a=resumeContext();
+  a.ctx.localStorage.setItem=()=>{throw Error("quota")};
+  a.run('listenParagraph("ko",1)');
+  a.spoken[0].onstart();a.spoken[0].onend();
+  a.run("stopNarration()");
+  assert.equal(a.hints.length,1);
+  assert.equal(a.run("audioPoint(current).offset"),144);
+  a.engine.getVoices=()=>[{lang:"ko",localService:false}];
+  assert.equal(a.chooser().disabled,true);
+  assert.equal(a.spoken.length,2);
 });
