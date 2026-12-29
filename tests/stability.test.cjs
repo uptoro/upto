@@ -1112,3 +1112,57 @@ test("full backup round trips view choice and rejects unknown values",()=>{
   assert.equal(b.store.get("textView"),'"ko"');
   assert.throws(()=>b.run('file.settings.textView="invalid";restorePlan(file)'));
 });
+
+test("presets preserve personal typography, reading mode, view and anchor across switches",()=>{
+  const {run,store}=appContext();
+  run('store.set("fs",25);store.set("theme","white");store.set("readerStyle",{...STYLE_DEFAULTS,leading:2});store.set("readingMode","page");store.set("textView","orig")');
+  const before=[...store];
+  run('current={id:"one"};readingPosition={anchor:{block:3,offset:9}};flushPosition=()=>{};applySettings=()=>{};restorePosition=p=>readingPosition=p');
+  for(const [id,size,theme] of [["paper",21,"sepia"],["night",21,"dark"],["large",28,"light"],["study",22,"white"]]){
+    assert.equal(run('selectPreset("'+id+'")'),true);
+    assert.equal(run("readingAppearance().fs"),size);
+    assert.equal(run("readingAppearance().theme"),theme);
+    assert.equal(run("readingPosition.anchor.offset"),9);
+  }
+  run('selectPreset("personal")');
+  for(const [key,value] of before) assert.equal(store.get(key),value);
+  assert.equal(run('readingAppearance().style.leading'),2);
+  assert.equal(run('readingAppearance().fs'),25);
+});
+test("adjustments and reset are isolated per preset, including toolbar changes",()=>{
+  const {run}=appContext();
+  run('applySettings=()=>{};selectPreset("paper");changeLayoutSetting("fs",30);changeLayoutSetting("theme","dark");changeLayoutSetting("margin",16);selectPreset("night")');
+  assert.equal(run("readingAppearance().fs"),21);
+  run('selectPreset("paper")');
+  assert.equal(run("readingAppearance().style.margin"),16);
+  assert.equal(run("readingAppearance().theme"),"dark");
+  assert.equal(run("readingAppearance().fs"),30);
+  run('selectPreset("paper",true)');
+  assert.equal(run("readingAppearance().fs"),21);
+  assert.equal(run("readingAppearance().theme"),"sepia");
+  assert.equal(run('selectPreset("unknown")'),false);
+});
+test("preset backup restores on fresh devices and respects existing personal settings",()=>{
+  const a=backupEnv(), b=backupEnv(), c=backupEnv();
+  b.ctx.file=c.ctx.file=a.run('applySettings=()=>{};selectPreset("study");saveAppearance("fs",27);fullBackup()');
+  b.run('applyBackup(restorePlan(file))');
+  assert.equal(b.run("readingAppearance().fs"),27);
+  c.run('store.set("fs",24);applyBackup(restorePlan(file))');
+  assert.equal(c.run("readingAppearance().fs"),24);
+  assert.throws(()=>b.run('file.settings.readingPresets.custom.study.fs=100;restorePlan(file)'));
+});
+test("all themes provide at least 4.5:1 contrast for body and secondary text on background and card",()=>{
+  const css=fs.readFileSync(path.join(root,"docs/style.css"),"utf8");
+  function luminance(hex){
+    const rgb=hex.match(/../g).map(v=>parseInt(v,16)/255).map(c=>c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4);
+    return 0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2];
+  }
+  for(const selector of [":root",'[data-theme="dark"]','[data-theme="sepia"]','[data-theme="white"]']){
+    const rule=css.split(selector)[1].split("}")[0];
+    const l=k=>luminance(rule.match(new RegExp("--"+k+":#([a-f0-9]{6})"))[1]);
+    for(const fg of ["fg","muted","accent"]) for(const bg of ["bg","card"]) {
+      const a=l(fg),b=l(bg);
+      assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,selector+fg+bg);
+    }
+  }
+});
