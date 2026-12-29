@@ -546,6 +546,9 @@ function showList() {
   const intro = el("div", { className: "home-intro" }, [
     el("div", {}, [el("strong", { textContent: "내 서재" }), el("p", { textContent: "경전 " + sutras.length + "편 · 나만의 독서 공간" })])
   ]);
+  const marks=el("button",{type:"button",className:"action-button",textContent:"전체 책갈피"});
+  marks.onclick=showBookmarks;
+  intro.append(marks);
   const actions = el("div", { className: "home-actions" });
   const addButton = el("button", { className: "add-sutra", textContent: "＋ 경전 추가", type: "button" });
   addButton.onclick = showImportForm;
@@ -1860,8 +1863,14 @@ function restorePlan(data) {
     const key="bookmarks:"+id, list=read(key,[]), initial=list.length;
     for(const mark of row.bookmarks) {
       checkBackup(typeof mark?.id==="string" && typeof mark.snippet==="string" && Number.isFinite(mark.date));
+      checkBackup((mark.name===undefined || typeof mark.name==="string") &&
+        (mark.color===undefined || mark.color==="" || (typeof mark.color==="string" && Object.hasOwn(INK,mark.color))));
       if(!validAnchor(mark.anchor)) {counts.skipped++;continue;}
-      if(list.some(x=>x.anchor.block===mark.anchor.block && x.anchor.offset===mark.anchor.offset)) continue;
+      const same=list.find(x=>x.anchor.block===mark.anchor.block && x.anchor.offset===mark.anchor.offset);
+      if(same) {
+        if((mark.name && mark.name!==same.name) || (mark.color && mark.color!==same.color)) counts.skipped++;
+        continue;
+      }
       let markId=mark.id;
       while(list.some(x=>x.id===markId)) markId+="-copy";
       list.push({...mark,id:markId});counts.marks++;
@@ -1922,6 +1931,117 @@ async function restoreBackup(file) {
     summary.append(apply,cancel);
     if(!current) openPanel("복원 미리보기",summary);
   } catch(e) {alert(e instanceof SyntaxError?"올바른 JSON 백업 파일을 선택해 주세요.":e.message);}
+}
+
+function bookmarkEntries(books,scope="",query="",order="recent") {
+  const term=query.trim().normalize().toLowerCase(), rows=[];
+  for(const book of books) {
+    if(scope && scope!==book.id) continue;
+    const list=bookmarks(book.id);
+    if(!Array.isArray(list) || !list.length) continue;
+    const fields=[...searchFields(book,"all",true)];
+    for(const mark of list) {
+      const anchor=mark?.anchor, field=fields[anchor?.block];
+      if(!Number.isInteger(anchor?.block) || !field || !Number.isInteger(anchor.offset) ||
+         anchor.offset<0 || anchor.offset>field[0].length) continue;
+      const color=Object.hasOwn(INK,mark.color)?mark.color:"";
+      const label=field[1];
+      if(![book.title,mark.name,mark.snippet,INK[color],label].some(v=>
+        String(v??"").normalize().toLowerCase().includes(term))) continue;
+      rows.push({book,mark,label,color});
+    }
+  }
+  return rows.sort((a,b)=>{
+    const first=a.mark,second=b.mark;
+    if(order==="position") return a.book.title.localeCompare(b.book.title,"ko") ||
+      first.anchor.block-second.anchor.block || first.anchor.offset-second.anchor.offset;
+    if(order==="name") return (first.name||first.snippet).localeCompare(second.name||second.snippet,"ko");
+    return order==="oldest"?first.date-second.date:second.date-first.date;
+  });
+}
+function updateBookmark(book,mark,changes) {
+  const key="bookmarks:"+book.id,list=backupRead(key,[]);
+  const index=list.findIndex(item=>item.id===mark.id && JSON.stringify(item)===JSON.stringify(mark));
+  if(index<0) throw Error("stale bookmark");
+  if(changes) {
+    const name=changes.name.trim().slice(0,60), color=changes.color;
+    if(color && !Object.hasOwn(INK,color)) throw Error("invalid color");
+    list[index]={...list[index],name,color};
+  } else list.splice(index,1);
+  store.set(key,list);
+}
+function openBookmark({book,mark}) {
+  if(current?.id!==book.id) openSutra(book.id);
+  if(current?.id===book.id) jumpToAnchor(mark.anchor);
+}
+function editBookmark({book,mark,color},back) {
+  const name=el("input",{type:"text",className:"panel-search",maxLength:60,value:mark.name||"",
+    placeholder:"책갈피 이름 (선택)","aria-label":"책갈피 이름"});
+  const palette=el("div",{className:"ink-tools mark-colors",role:"group","aria-label":"책갈피 색상"});
+  for(const [key,label] of [["","기본"],...Object.entries(INK)]) {
+    const button=el("button",{type:"button",textContent:label,"aria-pressed":String(color===key)});
+    paintInk(button,key);
+    button.onclick=()=>{
+      color=key;
+      for(const option of palette.children) option.setAttribute("aria-pressed",String(option===button));
+    };
+    palette.append(button);
+  }
+  const error=el("p",{role:"alert"});
+  function commit(changes) {
+    try {updateBookmark(book,mark,changes);}
+    catch {error.textContent="저장하지 못했습니다. 목록을 다시 열고 기기 저장 공간을 확인해 주세요.";return;}
+    back();
+  }
+  const remove=el("button",{type:"button",className:"mark-delete",textContent:"책갈피 삭제"});
+  remove.onclick=()=>{if(confirm("이 책갈피를 삭제할까요?")) commit(null);};
+  const cancel=el("button",{type:"button",textContent:"취소"});
+  cancel.onclick=back;
+  const save=el("button",{type:"submit",textContent:"저장"});
+  const form=el("form",{className:"mark-edit"},[el("strong",{textContent:book.title}),
+    el("p",{textContent:mark.snippet}),name,palette,error,
+    el("div",{className:"import-actions"},[cancel,save]),remove]);
+  form.onsubmit=e=>{e.preventDefault();commit({name:name.value,color});};
+  openPanel("책갈피 편집",form);
+  name.focus();
+}
+function showBookmarks() {
+  const search=el("input",{type:"search",className:"panel-search",placeholder:"이름 · 경전 · 구절 · 색 검색","aria-label":"책갈피 검색"});
+  const scope=el("select",{"aria-label":"책갈피 경전 선택"});
+  scope.append(el("option",{value:"",textContent:"전체 경전"}));
+  for(const book of sutras) if(book===current || bookmarks(book.id)?.length)
+    scope.append(el("option",{value:book.id,textContent:book.title}));
+  scope.value=current?.id||"";
+  const sort=el("select",{"aria-label":"책갈피 정렬"});
+  for(const [value,textContent] of [["recent","최신순"],["oldest","오래된순"],["position","경전·위치순"],["name","이름순"]])
+    sort.append(el("option",{value,textContent}));
+  const count=el("p",{className:"ink-status",role:"status"}), results=el("div");
+  const box=el("div",{},[search,el("div",{className:"mark-controls"},[scope,sort]),count,results]);
+  function render() {
+    const rows=bookmarkEntries(sutras,scope.value,search.value,sort.value);
+    count.textContent=rows.length?"책갈피 "+rows.length+"개":search.value.trim()?"일치하는 책갈피가 없습니다.":
+      "책갈피가 없습니다. 읽기 화면에서 ＋ 책갈피를 눌러 저장하세요.";
+    results.replaceChildren();
+    for(const row of rows) {
+      const {book,mark,label,color}=row;
+      const jump=el("button",{type:"button",className:"panel-button"},[
+        el("strong",{textContent:mark.name||book.title}),
+        el("small",{textContent:[mark.name?book.title:"",label,INK[color],new Date(mark.date).toLocaleDateString("ko-KR")].filter(Boolean).join(" · ")}),
+        el("span",{textContent:mark.snippet})]);
+      paintInk(jump,color);
+      jump.onclick=()=>openBookmark(row);
+      const edit=el("button",{type:"button",className:"panel-button",textContent:"편집",
+        "aria-label":(mark.name||book.title)+" "+label+" 편집"});
+      edit.onclick=()=>{
+        const top=$("panel").scrollTop;
+        editBookmark(row,()=>{render();openPanel("책갈피 목록",box);$("panel").scrollTop=top;});
+      };
+      results.append(el("div",{className:"bookmark-row"},[jump,edit]));
+    }
+  }
+  search.oninput=scope.onchange=sort.onchange=render;
+  render();
+  openPanel("책갈피 목록",box);
 }
 
 let swipeStart = null;
@@ -2146,20 +2266,9 @@ function addBookmark() {
   const list=bookmarks(current.id);
   if(list.some(b=>b.anchor.block===anchor.block&&b.anchor.offset===anchor.offset)) {toast("이미 이 위치에 책갈피가 있습니다.");return;}
   list.push({id:globalThis.crypto?.randomUUID?.()||String(Date.now()),anchor:{...anchor},snippet,date:Date.now()});
-  store.set("bookmarks:"+current.id,list);toast("책갈피를 저장했습니다.");
-}
-function showBookmarks() {
-  if(!current) return;
-  const box=el("div"),list=bookmarks(current.id);
-  if(!list.length) box.append(el("p",{className:"panel-hint",textContent:"아직 책갈피가 없습니다. 읽기 화면의 책갈피 버튼으로 위치를 저장하세요."}));
-  list.forEach(b=>{
-    const jump=el("button",{type:"button",className:"panel-button"},[b.snippet||"책갈피",el("small",{textContent:new Date(b.date).toLocaleDateString("ko-KR")})]);
-    jump.onclick=()=>jumpToAnchor(b.anchor);
-    const remove=el("button",{type:"button",className:"panel-button",textContent:"삭제","aria-label":"이 책갈피 삭제"});
-    remove.onclick=()=>{store.set("bookmarks:"+current.id,bookmarks(current.id).filter(x=>x.id!==b.id));showBookmarks();};
-    box.append(el("div",{className:"bookmark-row"},[jump,remove]));
-  });
-  openPanel("책갈피 목록",box);
+  try {store.set("bookmarks:"+current.id,list);}
+  catch {toast("책갈피 저장 실패 · 기기 저장 공간을 확인해 주세요.");return;}
+  toast("저장했습니다. 책갈피 목록에서 이름과 색을 편집할 수 있습니다.");
 }
 
 applySettings();
