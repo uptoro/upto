@@ -591,7 +591,12 @@ function showList() {
   reviewButton.onclick=showReview;
   const topicButton=el("button",{id:"topics-open",type:"button",className:"panel-button",textContent:"주제 탐색"});
   topicButton.onclick=()=>showTopics();
-  app.append(intro, actions,el("div",{className:"reading-history-links"},[planButton,historyButton,reviewButton,topicButton]), el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
+  const studyButtons=[planButton,historyButton,reviewButton,topicButton];
+  if(typeof showGlossary==="function") {
+    const glossary=el("button",{type:"button",className:"panel-button",textContent:"용어 사전"});
+    glossary.onclick=()=>showGlossary();studyButtons.push(glossary);
+  }
+  app.append(intro, actions,el("div",{className:"reading-history-links"},studyButtons), el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
   updateDaily();
   renderLibrary(results);
   window.scrollTo(0, 0);
@@ -1682,6 +1687,11 @@ function showOutline() {
     const related=el("button",{type:"button",className:"panel-button related-open",textContent:"관련 경전 · "+relatedCount+"편"});
     related.onclick=()=>showRelated(book);
     box.append(related);
+  }
+  if(typeof glossaryRows==="function" && glossaryRows(sutras,"",current.id).length) {
+    const book=current;
+    const glossary=el("button",{type:"button",className:"panel-button related-open",textContent:"이 경전의 불교 용어"});
+    glossary.onclick=()=>showGlossary(book);box.append(glossary);
   }
   box.append(form,ink.bar,el("div",{className:"memo-line"},[ink.status,memos]),list);
   openPanel("경전 목차",box);

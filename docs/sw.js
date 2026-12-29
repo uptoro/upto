@@ -1,5 +1,5 @@
-const CACHE = "sutra-v90";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=90", "app.js?v=90", "daily.js?v=90", "topics.js?v=90", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v91";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=91", "app.js?v=91", "daily.js?v=91", "topics.js?v=91", "glossary.js?v=91", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -34,6 +34,7 @@ self.addEventListener("install", e => e.waitUntil((async () => {
           !html.includes('app.js?v=' + VERSION + '"') ||
           !html.includes('daily.js?v=' + VERSION + '"') ||
           !html.includes('topics.js?v=' + VERSION + '"') ||
+          !html.includes('glossary.js?v=' + VERSION + '"') ||
           !html.includes('>v' + VERSION + '<')) throw Error("Release shell version mismatch");
     }
     const data = await cache.match(assetURL("data/sutras.json"));
@@ -118,5 +119,5 @@ self.addEventListener("fetch", e => {
   const path = url.pathname.slice(SCOPE.pathname.length);
   if (path === "data/sutras.json") e.respondWith(readData(request));
   else if (request.mode === "navigate" && (path === "" || path === "index.html")) e.respondWith(readNavigation(request));
-  else if (["daily.js", "topics.js", "app.js", "style.css", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
+  else if (["daily.js", "topics.js", "app.js", "glossary.js", "style.css", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
 });
