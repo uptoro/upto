@@ -82,3 +82,57 @@ function showTopics() {
   select.onchange=render;
   render();openPanel("주제 탐색",box);
 }
+
+// Study contexts describe the cited textual tradition, not the reader's belief or a new group.
+const RELATED_CONTEXTS = Object.freeze({
+  heart:"한역 대승 · 반야부", "diamond-sutra":"한역 대승 · 반야부",
+  "eight-great-realizations":"한역 팔대인각경 · 역자에 이견이 있음",
+  pumenpin:"한역 대승 · 법화경", "long-agama-parinirvana":"한역 아함 · 장아함경",
+  "srimala-sutra":"한역 대승 · 승만경", "medicine-buddha-vow":"한역 대승 · 약사경",
+  "avatamsaka-juelin":"한역 대승 · 화엄경 80권본",
+  "sam-agama-four-truths":"한역 아함 · 잡아함경",
+  "contemplation-amitabha":"한역 대승 · 정토 경전", "buddha-final-instructions":"한역 유교경 · 구마라집 역으로 전함",
+  "vimalakirti-intro":"한역 대승 · 유마경", "samantabhadra-vows":"한역 대승 · 화엄경 40권본"
+});
+function relatedRows(books, id) {
+  if (!Object.hasOwn(RELATED_CONTEXTS,id)) return [];
+  return STUDY_TOPICS.flatMap(([topic])=>{
+    const rows=topicRows(books,topic).filter(r=>Object.hasOwn(RELATED_CONTEXTS,r.book.id));
+    const from=rows.filter(r=>r.book.id===id), links=rows.filter(r=>r.book.id!==id);
+    return from.length&&links.length?[{topic,from,links}]:[];
+  });
+}
+function relatedBookCount(books,id) {
+  return new Set(relatedRows(books,id).flatMap(group=>group.links.map(r=>r.book.id))).size;
+}
+function showRelated(book) {
+  const box=el("div",{className:"related-panel"});
+  const groups=relatedRows(sutras,book.id);
+  box.append(el("p",{className:"panel-hint",textContent:book.title+" · "+(RELATED_CONTEXTS[book.id]||"수록 경전")}));
+  box.append(el("p",{className:"panel-hint",textContent:"같은 주제를 각 경전이 어떻게 다루는지 비교해 보세요. 구절을 누르면 해당 문단으로 이동합니다."}));
+  if (!groups.length) box.append(el("p",{className:"panel-hint",textContent:"아직 확인된 관련 경전이 없습니다."}));
+  function card({book,index,reason,source},label) {
+    const row=passageOutline(book)[index];
+    const jump=el("button",{className:"panel-button",type:"button"},[
+      el("strong",{textContent:label+" · "+book.title+" · "+row.number+"문단"}),
+      el("small",{textContent:RELATED_CONTEXTS[book.id]}),
+      el("span",{textContent:reason}),el("small",{textContent:row.preview})]);
+    jump.onclick=()=>{$("panel").close();openSutra(book.id,row,"관련 경전");};
+    const link=el("a",{href:source,target:"_blank",rel:"noopener noreferrer",
+      "aria-label":book.title+" 수록 출처 확인 (새 창)",
+      textContent:(source.includes("/heje?")?"경전 해제":source.includes("cbetaonline.")?"CBETA 원문":"동국대 불교학술원 원문")+" ↗"});
+    return el("div",{className:"topic-result"},[jump,link]);
+  }
+  for (const {topic,from,links} of groups) {
+    const section=el("section",{className:"related-group"},[el("h3",{textContent:"공통 주제 · "+topic})]);
+    if(topic==="연기·조건") section.append(el("p",{className:"panel-hint",textContent:"원인과 조건을 다룬 대목도 포함합니다. 십이연기를 직접 설명하지 않는 구절도 있습니다."}));
+    for (const r of from) section.append(card(r,"현재 경전의 근거"));
+    for (const r of links) section.append(card(r,"관련 구절"));
+    box.append(section);
+  }
+  const back=el("button",{type:"button",className:"panel-button",textContent:"목차로 돌아가기"});
+  back.onclick=showOutline;
+  box.append(back);
+  openPanel("관련 경전",box);
+  $("panel").scrollTop=0;
+}

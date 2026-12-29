@@ -467,3 +467,9 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .topic-result a { padding-inline:10px; }
 .topic-result { margin:8px 0; padding:0 0 6px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .topic-result a { display:inline-flex; min-height:44px; align-items:center; color:var(--accent); font-size:13px; }
+
+.related-open { color:var(--accent); text-align:center; font-weight:650; }
+.related-group { margin:10px 0; border:1px solid var(--line); border-radius:17px; padding:10px; overflow-wrap:anywhere; }
+.related-group h3 { font-size:15px; color:var(--accent); margin:2px 0 6px; }
+.related-group .topic-result:last-child { border-bottom:0; padding-bottom:0; }
+.related-group .panel-button small:first-of-type { color:var(--muted); font-size:12px; }
