@@ -24,7 +24,7 @@ function appContext(fetchImpl) {
   assert.ok(boundary>0,"update test boot boundary if app entry point changes");
   vm.runInContext(appSource.slice(0,boundary),ctx);
   ctx.data=data;
-  return {ctx,el,run:code=>vm.runInContext(code,ctx)};
+  return {ctx,el,store,run:code=>vm.runInContext(code,ctx)};
 }
 test("last partial page under half width remains a distinct page and progress 100%",()=>{
   const {run,el}=appContext();
@@ -413,4 +413,62 @@ test("reader respects reduced motion and progress includes accessible page text"
   run('current={id:"one"};store.set("readingMode","page");updateProgress()');
   assert.equal(props["aria-valuetext"],"4 / 4페이지");
   assert.equal(nodes["page-next"].disabled,true);
+});
+
+function audioContext() {
+  const {ctx,run,el,store}=appContext();
+  const spoken=[], hints=[];
+  const voice={lang:"ko-KR",localService:true};
+  const engine={getVoices:()=>[{lang:"ko",localService:false},voice],
+    speak:part=>spoken.push(part),cancel:()=>spoken.at(-1)?.onerror()};
+  ctx.window={speechSynthesis:engine,SpeechSynthesisUtterance:class {constructor(text){this.text=text}}};
+  Object.assign(el,{firstElementChild:{},lastChild:{},setAttribute(k,v){this[k]=v}});
+  ctx.hint=msg=>hints.push(msg);
+  run('speechHint=toast=hint;flushPosition=()=>{};current={paragraphs:[{ko:"첫 문단"},{ko:"둘째 풀이",orig:"原文"},{ko:"다음"}]};readingPosition={anchor:{block:2}}');
+  return {ctx,run,el,spoken,hints,engine,voice,store};
+}
+test("manual listening maps original block to Korean only and leaves reading state intact",()=>{
+  const {run,spoken,voice,el,store}=audioContext();
+  assert.equal(spoken.length,0);
+  run("listenParagraph()");
+  assert.equal(spoken[0].voice,voice);
+  assert.equal(spoken[0].text,"둘째 풀이");
+  assert.equal(el.lastChild.textContent,"정지");
+  spoken[0].onend();
+  assert.equal(el.lastChild.textContent,"듣기");
+  assert.equal(spoken.length,1);
+  assert.equal(store.size,0);
+  assert.equal(run("readingPosition.anchor.block"),2);
+});
+test("unsupported, unloaded, remote and non-Korean voices never receive text",()=>{
+  const {ctx,engine,run,hints,spoken}=audioContext();
+  for(const voices of [[],[{lang:"ko-KR",localService:false},{lang:"en",localService:true}]]){
+    engine.getVoices=()=>voices;
+    run("listenParagraph()");
+  }
+  delete ctx.window.speechSynthesis;
+  run("listenParagraph()");
+  assert.equal(hints.length,3);
+  assert.equal(spoken.length,0);
+});
+test("long paragraph finishes once, without advancing to next paragraph",()=>{
+  const {run,spoken}=audioContext();
+  run('current.paragraphs[1].ko="가".repeat(139)+"🌿"+"나".repeat(160);listenParagraph()');
+  for(let i=0;i<3;i++) spoken[i].onend();
+  assert.equal(spoken.length,3);
+  assert.equal(spoken.map(x=>x.text).join(""),run("current.paragraphs[1].ko"));
+  assert.ok(spoken.every(x=>x.text.length<=140&&x.text.isWellFormed()));
+  assert.equal(run("narration"),null);
+});
+test("stop, stale callbacks and engine errors cannot restart speech",()=>{
+  const {run,spoken,hints,engine}=audioContext();
+  run("listenParagraph();listenParagraph();listenParagraph()");
+  spoken[0].onend();spoken[0].onerror();
+  assert.equal(run("narration.part")===spoken[1],true);
+  spoken[1].onerror();
+  assert.equal(run("narration"),null);
+  engine.speak=()=>{throw Error("disabled")};
+  run("listenParagraph()");
+  assert.equal(hints.length,2);
+  assert.equal(run("narration"),null);
 });
