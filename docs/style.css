@@ -453,3 +453,7 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .review .plan-line button { min-width:0; overflow-wrap:anywhere; line-height:1.5; }
 .review .plan-line span { display:block; color:var(--fg); }
 .review .plan-line label { flex-shrink:0; }
+
+.reading-history-links { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.topic-result { margin:8px 0; padding:0 0 6px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.topic-result a { display:inline-flex; min-height:44px; align-items:center; color:var(--accent); font-size:13px; }
