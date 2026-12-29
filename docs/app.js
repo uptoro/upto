@@ -587,7 +587,9 @@ function showList() {
   planButton.onclick=showPlans;
   const historyButton=el("button",{type:"button",className:"panel-button",textContent:"독서 기록"});
   historyButton.onclick=showReadingHistory;
-  app.append(intro, actions,el("div",{className:"reading-history-links"},[planButton,historyButton]), el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
+  const reviewButton=el("button",{type:"button",className:"panel-button",textContent:"학습 복습"});
+  reviewButton.onclick=showReview;
+  app.append(intro, actions,el("div",{className:"reading-history-links"},[planButton,historyButton,reviewButton]), el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
   updateDaily();
   renderLibrary(results);
   window.scrollTo(0, 0);
@@ -825,6 +827,90 @@ function refreshPlanButton() {
     if(active.length) btn.textContent+=" · 오늘 "+active.filter(p=>p.done.includes(planDay(p))).length+"/"+active.length;
   } catch {}
 }
+function reviewSchedule(items,books,today=koreaDay()) {
+  const library=new Map(books.map(b=>[b.id,b]));
+  const pending=[],completed=[];
+  let unavailable=0;
+  for(const p of items) {
+    const book=library.get(p.book);
+    if(book?.paragraphs.length!==p.size) {unavailable++;continue;}
+    for(let d=1;d<=Math.min(p.days,planDay(p,today));d++) {
+      const day=p.start+d-1;
+      (p.done.includes(d)?completed:pending).push({book,p,d,day});
+    }
+  }
+  pending.sort((a,b)=>a.day-b.day);
+  completed.sort((a,b)=>b.day-a.day);
+  return {pending,completed,unavailable};
+}
+function setBookmarkReview({book,mark},day,checked) {
+  if(day!==koreaDay()) throw Error("날짜가 바뀌었습니다.");
+  const key="bookmarks:"+book.id,list=backupRead(key,[]);
+  const item=list.find(x=>x.id===mark.id && JSON.stringify(x)===JSON.stringify(mark));
+  if(!item) throw Error("책갈피가 바뀌었습니다.");
+  if(checked) item.reviewedDay=day;
+  else delete item.reviewedDay;
+  store.set(key,list);
+}
+function showReview() {
+  const filter=el("select",{"aria-label":"복습 목록"});
+  const hint=el("p",{className:"panel-hint",role:"status"}),error=el("p",{role:"alert"});
+  const list=el("div",{className:"plan-card"});
+  const box=el("div",{className:"review"},[filter,hint,error,list]);
+  function render(focusIndex) {
+    const today=koreaDay(),mode=filter.value||"pending";
+    list.replaceChildren();
+    error.textContent="";
+    let schedule={pending:[],completed:[],unavailable:0};
+    try {schedule=reviewSchedule(readPlans(),sutras,today);}
+    catch {error.textContent="계획을 읽을 수 없습니다. 읽기 계획을 확인해 주세요.";}
+    const marks=bookmarkEntries(sutras);
+    const {pending,completed,unavailable}=schedule;
+    const reviewed=marks.filter(r=>r.mark.reviewedDay===today).length;
+    filter.replaceChildren(...[["pending","미완료 일정 · "+pending.length],["completed","완료한 일정 · "+completed.length],
+      ["marks","책갈피 · 오늘 "+reviewed+"/"+marks.length+" 복습"]].map(([value,textContent])=>el("option",{value,textContent})));
+    filter.value=mode;
+    const rows={pending,completed,marks}[mode];
+    const notes={
+      pending:pending.length?"지난 일정 "+pending.filter(r=>r.day<today).length+"개 · 오늘까지의 일정입니다. 완료하면 읽기 계획에도 반영됩니다.":"오늘까지 미완료 일정이 없습니다. 홈의 읽기 계획에서 시작할 수 있어요.",
+      completed:completed.length?"최근 일정부터 표시합니다. 완료를 해제하면 미완료 목록으로 돌아갑니다.":"아직 완료한 일정이 없습니다.",
+      marks:marks.length?"구절을 다시 읽고 직접 체크하세요. 한국 시간 자정부터 새로 집계합니다.":"읽기 화면에서 책갈피를 추가해 보세요."
+    };
+    hint.textContent=notes[mode]+(unavailable && mode!=="marks"?" 경전이나 문단 수가 달라진 계획 "+unavailable+"개는 제외했습니다.":"");
+    list.hidden=!rows.length;
+    rows.forEach((row,i)=>{
+      const {book,p,d,day,mark}=row;
+      const date=mark?"":day===today?"오늘":new Date(day*DAY_MS).toISOString().slice(0,10);
+      const title=mark?[book.title,mark.name,row.label].filter(Boolean).join(" · "):book.title+" · "+date;
+      const detail=mark?mark.snippet:d+"일차 · "+planRangeLabel(p,d);
+      const jump=el("button",{type:"button"},[el("strong",{textContent:title}),el("span",{textContent:detail+" ›"})]);
+      jump.onclick=()=>{
+        $("panel").close();
+        if(mark) openBookmark(row);
+        else openPlanReading(book,p,d);
+      };
+      const label=mark?"오늘 복습":"완료";
+      const check=el("input",{type:"checkbox",checked:mark?mark.reviewedDay===today:mode==="completed",
+        "aria-label":title+" "+detail+" "+label});
+      check.onchange=()=>{
+        try {
+          if(mark) setBookmarkReview(row,today,check.checked);
+          else {setPlanDay(p,d,check.checked);refreshPlanButton();}
+        } catch {
+          check.checked=!check.checked;
+          error.textContent="저장하지 못했습니다. 목록을 다시 열고 기기 저장 공간을 확인해 주세요.";
+          return;
+        }
+        render(i);
+      };
+      list.append(el("div",{className:"plan-line"},[jump,el("label",{},[check,label])]));
+    });
+    if(Number.isInteger(focusIndex)) (list.children[Math.min(focusIndex,rows.length-1)]?.querySelector("input")||filter).focus();
+  }
+  filter.onchange=()=>render();
+  render();openPanel("학습 복습",box);
+}
+
 function showPlans() {
   const books=sutras.filter(b=>b.id!=="sample-long"&&b.paragraphs.length);
   const pick=el("select",{"aria-label":"계획할 경전"});
@@ -2090,7 +2176,7 @@ function restorePlan(data) {
     if(raw!==before.get(key)) changes.push({key,raw});
   }
   const folders=read("myFolders",[]), personal=read("mySutras",[]);
-  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,highlights:0,memos:0,plans:0,history:0,settings:0,recent:0,last:0,skipped:0};
+  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,reviews:0,highlights:0,memos:0,plans:0,history:0,settings:0,recent:0,last:0,skipped:0};
   const known=new Map([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>[s.id,s]));
   const seen=new Set(), blocked=new Set();
   for(const f of data.folders) {
@@ -2246,14 +2332,19 @@ function restorePlan(data) {
       }
       if (items.length!==initial) put(key,items);
     }
-    const key="bookmarks:"+id, list=read(key,[]), initial=list.length;
+    const key="bookmarks:"+id, list=read(key,[]), initial=list.length, reviewsBefore=counts.reviews;
     for(const mark of row.bookmarks) {
       checkBackup(typeof mark?.id==="string" && typeof mark.snippet==="string" && Number.isFinite(mark.date));
+      checkBackup(mark.reviewedDay===undefined || (Number.isInteger(mark.reviewedDay) && inRange(mark.reviewedDay,0,100000)));
       checkBackup((mark.name===undefined || typeof mark.name==="string") &&
         (mark.color===undefined || mark.color==="" || (typeof mark.color==="string" && Object.hasOwn(INK,mark.color))));
       if(!validAnchor(mark.anchor)) {counts.skipped++;continue;}
       const same=list.find(x=>x.anchor.block===mark.anchor.block && x.anchor.offset===mark.anchor.offset);
       if(same) {
+        if(mark.reviewedDay>(same.reviewedDay??-1)) {
+          same.reviewedDay=mark.reviewedDay;
+          counts.reviews++;
+        }
         if((mark.name && mark.name!==same.name) || (mark.color && mark.color!==same.color)) counts.skipped++;
         continue;
       }
@@ -2261,7 +2352,7 @@ function restorePlan(data) {
       while(list.some(x=>x.id===markId)) markId+="-copy";
       list.push({...mark,id:markId});counts.marks++;
     }
-    if(list.length!==initial) put(key,list);
+    if(list.length!==initial || counts.reviews!==reviewsBefore) put(key,list);
   }
   return plan;
 }
@@ -2299,7 +2390,7 @@ async function restoreBackup(file) {
     const hint=textContent=>el("p",{className:"panel-hint",textContent});
     summary.append(hint(data.version===1?"이전 형식의 파일에는 개인 경전과 폴더만 들어 있습니다.":"전체 백업 v2에서 새로 추가할 항목입니다."));
     for(const [label,count] of [["개인 경전",c.personal],["폴더",c.folders],["즐겨찾기",c.favorites],
-      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["형광펜",c.highlights],["개인 메모",c.memos],["읽기 계획",c.plans],["독서 기록",c.history],["설정",c.settings]]) {
+      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["책갈피 복습 갱신",c.reviews],["형광펜",c.highlights],["개인 메모",c.memos],["읽기 계획",c.plans],["독서 기록",c.history],["설정",c.settings]]) {
       summary.append(el("div",{className:"backup-line"},[label,el("strong",{textContent:String(count)})]));
     }
     summary.append(hint("같은 경전의 진도와 설정은 이 기기 값을 유지합니다. 즐겨찾기·책갈피·형광펜은 합치고 같은 문단은 기기 색과 메모를 유지합니다. 충돌 또는 호환되지 않는 항목 "+c.skipped+"건은 제외합니다."));

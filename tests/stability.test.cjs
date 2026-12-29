@@ -1565,3 +1565,45 @@ test("preview and passive position writes do not create history, active visits d
   run('writePosition(pos,true)');
   assert.equal(run('readReadingHistory()[0].progress'),50);
 });
+
+test("review includes expired plans, skips future days and preserves missing plans",()=>{
+  const {run}=backupEnv();
+  run('createPlan(data[0],7);const p=readPlans()[0], old={...p,start:p.start-10,done:[2,7]}');
+  run('const batch=reviewSchedule([p,old,{...p,book:"missing"},{...p,size:p.size+1},{...p,start:p.start+1}],sutras,p.start)');
+  assert.equal(run('batch.pending.map(r=>r.d).join()'),"1,3,4,5,6,1");
+  assert.equal(run('batch.completed.map(r=>r.d).join()'),"7,2");
+  assert.equal(run("batch.unavailable"),2);
+  assert.equal(run("readPlans()[0].done.length"),0);
+});
+test("review reflects plan completion and undo without moving resume",()=>{
+  const {run,store}=backupEnv();
+  store.set("readingPosition:heart",'{"offset":123}');
+  run('createPlan(data[0],7);const schedule=()=>reviewSchedule(readPlans(),sutras);const r=schedule().pending[0];setPlanDay(r.p,r.d,true)');
+  assert.equal(run("schedule().completed.length"),1);
+  run("setPlanDay(r.p,r.d,false)");
+  assert.equal(run("schedule().pending.length"),1);
+  assert.equal(store.get("readingPosition:heart"),'{"offset":123}');
+});
+test("bookmark review is per book, manual and stale or prior-day checks fail safely",()=>{
+  const {run,store}=markedLibrary();
+  const original=store.get("bookmarks:heart");
+  run('const lookup=()=>bookmarkEntries(sutras,"my-book")[0],row=lookup(),day=koreaDay();setBookmarkReview(row,day,true)');
+  assert.equal(run('lookup().mark.reviewedDay'),run('day'));
+  assert.throws(()=>run('setBookmarkReview(row,day,false)'));
+  assert.throws(()=>run('setBookmarkReview(lookup(),day-1,false)'));
+  assert.equal(run('lookup().mark.color'),"pink");
+  run('setBookmarkReview(lookup(),day,false)');
+  assert.equal(run('lookup().mark.reviewedDay'),undefined);
+  assert.equal(store.get("bookmarks:heart"),original);
+});
+test("backup merges newer bookmark reviews without replacing local edits",()=>{
+  const a=markedLibrary(),b=markedLibrary();
+  a.run('setBookmarkReview({book:data[0],mark:first},koreaDay(),true)');
+  b.ctx.file=JSON.parse(a.run("JSON.stringify(fullBackup())"));
+  b.run('updateBookmark(data[0],first,{name:"기기",color:"mint"});const restore=restorePlan(file);applyBackup(restore)');
+  assert.equal(b.run("restore.counts.reviews"),1);
+  assert.equal(b.run('bookmarks("heart")[0].name'),"기기");
+  b.run('const source=file.books.find(s=>s.id==="heart").bookmarks[0];source.reviewedDay--;applyBackup(restorePlan(file))');
+  assert.equal(b.run('bookmarks("heart")[0].reviewedDay'),b.run("koreaDay()"));
+  assert.throws(()=>b.run('source.reviewedDay="bad";restorePlan(file)'));
+});
