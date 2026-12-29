@@ -529,8 +529,9 @@ test("chooser refreshes installed voices, needs explicit click and releases list
   el.close=()=>closed();
   engine.getVoices=()=>[];
   run("openPanel=show;chooseSpeech()");
-  const [autoplay,,ko,orig,both]=box.children;
+  const [autoplay,follow,,ko,orig,both]=box.children;
   assert.equal(autoplay.children[0].checked,false);
+  assert.equal(follow.children[0].checked,false);
   assert.ok(ko.disabled&&orig.disabled&&both.disabled);
   engine.getVoices=()=>[voice,chinese];
   changed();
@@ -547,7 +548,7 @@ test("chooser refreshes installed voices, needs explicit click and releases list
 
 function transportContext() {
   const env=bilingualContext();
-  const nodes={listen:env.el};
+  const nodes={listen:env.el,"audio-follow":{setAttribute(k,v){this[k]=v}}};
   env.ctx.document.getElementById=id=>nodes[id]??={};
   env.engine.pause=()=>env.engine.paused=true;
   env.engine.resume=()=>env.engine.paused=false;
@@ -762,7 +763,8 @@ test("continuous pause at paragraph boundary waits for resume and stop invalidat
   assert.equal(spoken.length,1);
   run("toggleNarration()");
   assert.equal(spoken[1].text,"둘째 풀이");
-  assert.equal(nodes["audio-number"].textContent,"연속 2문단");
+  assert.equal(nodes["audio-number"].textContent,"2 / 3");
+  assert.match(nodes["audio-follow"]["aria-label"],/연속 재생/);
   run("stopNarration()");
   spoken[1].onend();
   assert.equal(spoken.length,2);
@@ -792,4 +794,84 @@ test("no automatic advance on speech error, document hide or book change",()=>{
     assert.equal(run("narration"),null);
     assert.equal(panels.length,0);
   }
+});
+
+function syncContext() {
+  const env=transportContext();
+  const {ctx,nodes,run}=env;
+  const marked=new Set(), moves=[];
+  const blocks=Array.from({length:5},(_,i)=>({
+    classList:{add:()=>marked.add(i),remove:()=>marked.delete(i)}
+  }));
+  nodes.app={querySelectorAll:()=>blocks,getBoundingClientRect:()=>({left:0,right:375})};
+  nodes["reader-dock"]={getBoundingClientRect:()=>({top:620})};
+  ctx.rect={top:180,bottom:204,left:20,right:40};
+  ctx.moves=moves;
+  run('readerTop=()=>110;characterRect=()=>rect;restorePosition=p=>moves.push([p.anchor.block,p.anchor.offset])');
+  return {...env,marked,moves};
+}
+test("start events mark original then explanation without changing text or moving by default",()=>{
+  const {run,ctx,spoken,marked,moves}=syncContext();
+  ctx.rect.top=20;
+  const before=run("JSON.stringify(current)");
+  run('listenParagraph("both",1)');
+  assert.equal(marked.size,0);
+  spoken[0].onstart();
+  assert.deepEqual([...marked],[2]);
+  spoken[0].onend();
+  spoken[1].onstart();
+  spoken[0].onstart();
+  assert.deepEqual([...marked],[1]);
+  run("toggleNarration()");
+  assert.deepEqual([...marked],[1]);
+  run("toggleNarration()");
+  spoken[1].onend();
+  assert.equal(marked.size,0);
+  assert.equal(moves.length,0);
+  assert.equal(run("JSON.stringify(current)"),before);
+});
+test("scroll follow moves only outside the reading area and can be disabled mid-session",()=>{
+  const {run,ctx,spoken,nodes,moves,marked}=syncContext();
+  run('listenParagraph("ko",0,true,true)');
+  spoken[0].onstart();
+  assert.equal(moves.length,0);
+  ctx.rect.bottom=650;
+  spoken[0].onend();spoken[1].onstart();
+  assert.deepEqual([...moves[0]],[1,0]);
+  run("toggleFollow()");
+  assert.equal(nodes["audio-follow"]["aria-pressed"],"false");
+  spoken[1].onend();spoken[2].onstart();
+  assert.deepEqual([...marked],[3]);
+  assert.equal(moves.length,1);
+  run("toggleFollow()");
+  assert.deepEqual([...moves[1]],[3,0]);
+  run("stopNarration()");
+  spoken[2].onstart();
+  assert.equal(marked.size,0);
+});
+test("paged follow targets actual chunk offsets with leading whitespace and no word timing",()=>{
+  const {run,ctx,spoken,store,moves,marked}=syncContext();
+  store.set("readingMode",'"page"');
+  ctx.rect.left=-300;
+  run('current.paragraphs[1].ko="  "+"가".repeat(140)+"  끝 ";listenParagraph("ko",1,false,true)');
+  spoken[0].onstart();
+  assert.deepEqual([...moves[0]],[1,2]);
+  ctx.rect.left=390;ctx.rect.right=410;
+  spoken[0].onend();spoken[1].onstart();
+  assert.deepEqual([...moves[1]],[1,144]);
+  assert.deepEqual([...marked],[1]);
+  spoken[1].onerror();
+  assert.equal(marked.size,0);
+});
+test("manual navigation retains follow and stale starts do not reactivate old blocks",()=>{
+  const {run,spoken,marked,nodes}=syncContext();
+  run('listenParagraph("ko",0,true,true)');
+  spoken[0].onstart();
+  run("moveNarration(1)");
+  spoken[1].onstart();spoken[0].onstart();spoken[0].onend();
+  assert.deepEqual([...marked],[1]);
+  assert.equal(nodes["audio-follow"]["aria-pressed"],"true");
+  assert.equal(nodes["audio-number"].textContent,"2 / 3");
+  run("stopNarration()");
+  assert.equal(marked.size,0);
 });
