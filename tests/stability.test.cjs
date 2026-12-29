@@ -398,7 +398,7 @@ test("focus entry and exit restore the same anchor and return keyboard focus wit
   ctx.document.getElementById=id=>nodes[id]??={hidden:true,setAttribute:(k,v)=>calls.push([id,k,v]),focus:options=>calls.push([id,options.preventScroll])};
   run('current={id:"one"};readingPosition={anchor:{block:4,offset:8}};flushPosition=()=>{};updateChrome=()=>{};restorePosition=p=>calls.push([p.anchor.block,p.anchor.offset]);setFocus(true);setFocus(false)');
   assert.equal(nodes["focus-exit"].hidden,true);
-  assert.deepEqual(calls.filter(x=>x[0]===4),[[4,8],[4,8]]);
+  assert.deepEqual(calls.filter(x=>x[0]===4).map(pair=>[...pair]),[[4,8],[4,8]]);
   assert.deepEqual(calls.filter(x=>x[1]===true && x.length===2 && x[0].startsWith?.("focus-")), [["focus-mode",true],["focus-exit",true],["focus-toggle",true]]);
 });
 test("reader respects reduced motion and progress includes accessible page text",()=>{
