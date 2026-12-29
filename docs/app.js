@@ -589,7 +589,9 @@ function showList() {
   historyButton.onclick=showReadingHistory;
   const reviewButton=el("button",{type:"button",className:"panel-button",textContent:"학습 복습"});
   reviewButton.onclick=showReview;
-  app.append(intro, actions,el("div",{className:"reading-history-links"},[planButton,historyButton,reviewButton]), el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
+  const topicButton=el("button",{id:"topics-open",type:"button",className:"panel-button",textContent:"주제 탐색"});
+  topicButton.onclick=()=>showTopics();
+  app.append(intro, actions,el("div",{className:"reading-history-links"},[planButton,historyButton,reviewButton,topicButton]), el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
   updateDaily();
   renderLibrary(results);
   window.scrollTo(0, 0);
