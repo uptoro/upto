@@ -318,7 +318,7 @@ function capturePosition() {
 }
 // Opening a shared paragraph alone must not replace a saved reading position.
 let previewAnchor=null;
-function writePosition(position) {
+function writePosition(position,activity=false) {
   if (previewAnchor && position?.anchor===previewAnchor) return;
   if (!position) return;
   if (previewAnchor) {
@@ -329,6 +329,7 @@ function writePosition(position) {
     store.set(POSITION_PREFIX + position.id, position);
     // Keep the old vertical key for backward compatibility.
     if (position.mode === "scroll") store.set("scroll:" + position.id, position.offset);
+    if(activity) recordReading(position);
   } catch (error) {
     console.warn("이어읽기 위치 저장 실패:", error);
   }
@@ -338,6 +339,7 @@ function cancelSave() {
   saveTimer = null;
 }
 function flushPosition() {
+  const hadPending=saveTimer!==null;
   cancelSave();
   if (!current) return;
   const mode = readingMode();
@@ -347,7 +349,7 @@ function flushPosition() {
       Math.abs(currentOffset(mode) - readingPosition.offset) > 1)) {
     readingPosition = capturePosition();
   }
-  writePosition(readingPosition);
+  writePosition(readingPosition,hadPending);
 }
 function restorePosition(saved) {
   if (!current) return;
@@ -418,7 +420,7 @@ function onReadingScroll(mode) {
   const snapshot = readingPosition;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    writePosition(snapshot);
+    writePosition(snapshot,true);
   }, 300);
 }
 
@@ -446,7 +448,7 @@ function jumpProgress(value) {
   else window.scrollTo({ top: scrollMax() * value, behavior: "auto" });
   if (!restoringPosition) {
     readingPosition = capturePosition();
-    writePosition(readingPosition);
+    writePosition(readingPosition,true);
   }
   updateProgress();
 }
@@ -583,7 +585,9 @@ function showList() {
   search.oninput = () => { libraryQuery = search.value; renderLibrary(results); };
   const planButton=el("button",{id:"plan-open",type:"button",className:"panel-button",textContent:"읽기 계획"});
   planButton.onclick=showPlans;
-  app.append(intro, actions,planButton, el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
+  const historyButton=el("button",{type:"button",className:"panel-button",textContent:"독서 기록"});
+  historyButton.onclick=showReadingHistory;
+  app.append(intro, actions,el("div",{className:"reading-history-links"},[planButton,historyButton]), el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
   updateDaily();
   renderLibrary(results);
   window.scrollTo(0, 0);
@@ -703,6 +707,68 @@ function dailyPassage(books,day=koreaDay()) {
   return null;
 }
 let dayTimer;
+
+const HISTORY_KEY="readingHistory";
+function validReadingHistory(items) {
+  if(!Array.isArray(items)) return false;
+  const keys=new Set();
+  return items.every(r=>{
+    if(!r || typeof r.book!=="string" || !r.book || r.book==="sample-long" ||
+       !Number.isSafeInteger(r.day) || r.day<0 || r.day>100000 ||
+       !Number.isInteger(r.progress) || r.progress<0 || r.progress>100) return false;
+    const key=JSON.stringify([r.book,r.day]);
+    if(keys.has(key)) return false;
+    keys.add(key);return true;
+  });
+}
+function readReadingHistory(){
+  const items=backupRead(HISTORY_KEY,[]);
+  if(!validReadingHistory(items)) throw Error("독서 기록의 형식을 확인해 주세요.");
+  return items;
+}
+function recordReading(position,day=koreaDay()){
+  if(!position || !Number.isFinite(position.progress) ||
+     !sutras.some(b=>b.id===position.id) || position.id==="sample-long") return;
+  try {
+    const items=readReadingHistory(), progress=Math.round(clamp(position.progress,1)*100);
+    const entry={book:position.id,day,progress};
+    if(!validReadingHistory([entry])) return;
+    const old=items.find(r=>r.book===entry.book && r.day===day);
+    if(old){if(old.progress>=progress)return;old.progress=progress;}
+    else items.push(entry);
+    store.set(HISTORY_KEY,items);
+  } catch(e) {console.warn("독서 기록 저장 실패:",e);}
+}
+function historyRows(items,books){
+  const titles=new Map(books.map(b=>[b.id,b.title]));
+  return items.slice().sort((a,b)=>b.day-a.day || (titles.get(a.book)||a.book).localeCompare(titles.get(b.book)||b.book,"ko"))
+    .map(r=>({...r,title:titles.get(r.book)||"연결된 경전 없음",available:titles.has(r.book)}));
+}
+function showReadingHistory(){
+  const box=el("div",{className:"reading-history"});
+  let rows;
+  try{rows=historyRows(readReadingHistory(),sutras);}
+  catch {openPanel("독서 기록",el("p",{className:"panel-hint",textContent:"독서 기록을 읽지 못했습니다. 저장 데이터는 변경하지 않았습니다."}));return;}
+  const today=koreaDay();
+  box.append(el("p",{className:"panel-hint",textContent:"이 기기에만 저장되는 열람일과 당일 최대 도달 위치입니다. 실제 읽은 분량이나 시간을 측정하지 않습니다."}),
+    el("strong",{textContent:"오늘 "+rows.filter(r=>r.day===today).length+"편 · 전체 "+new Set(rows.map(r=>r.day)).size+"일"}));
+  const list=el("div"),more=el("button",{type:"button",className:"panel-button",textContent:"더 보기"});
+  let shown=0;
+  function append(){
+    for(const r of rows.slice(shown,shown+30)){
+      const date=new Date(r.day*DAY_MS).toISOString().slice(0,10);
+      const button=el("button",{type:"button",className:"panel-button",disabled:!r.available},[
+        el("strong",{textContent:r.title}),el("small",{textContent:date+" · 최대 도달 "+r.progress+"%"})]);
+      button.onclick=()=>{$("panel").close();openSutra(r.book);};
+      list.append(button);shown++;
+    }
+    more.hidden=shown>=rows.length;
+  }
+  more.onclick=append;
+  if(!rows.length) list.append(el("p",{className:"panel-hint",textContent:"아직 기록이 없습니다. 경전을 열거나 읽기 위치를 이동해 보세요."}));
+  box.append(list,more);append();openPanel("독서 기록",box);
+}
+
 const PLAN_KEY="readingPlans";
 function validPlan(p) {
   return typeof p?.book==="string" && !!p.book && [7,14,30].includes(p.days) &&
@@ -1202,7 +1268,7 @@ function openSutra(id,sharedRow=null,origin="공유 구절") {
     restorePosition({id,mode:"anchor",anchor:previewAnchor});
     markParagraph(block);
     toast(origin+" · "+sharedRow.number+"문단");
-  } else restorePosition(saved || legacy);
+  } else {restorePosition(saved || legacy);recordReading(readingPosition);}
 }
 
 
@@ -1998,7 +2064,7 @@ function fullBackup() {
     if(position || scroll!=null || bookmarks.length || audio || highlights.length || memos.length)
       books.push({id,position,scroll,bookmarks,audio,highlights,memos});
   }
-  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),personal,folders,plans:readPlans(),
+  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),personal,folders,plans:readPlans(),history:readReadingHistory(),
     favorites:read("favorites",[]),recent:read("recentSutras",[]),last:read("last",null),settings,books};
 }
 function checkBackup(ok) {
@@ -2018,7 +2084,7 @@ function restorePlan(data) {
     if(raw!==before.get(key)) changes.push({key,raw});
   }
   const folders=read("myFolders",[]), personal=read("mySutras",[]);
-  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,highlights:0,memos:0,plans:0,settings:0,recent:0,last:0,skipped:0};
+  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,highlights:0,memos:0,plans:0,history:0,settings:0,recent:0,last:0,skipped:0};
   const known=new Map([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>[s.id,s]));
   const seen=new Set(), blocked=new Set();
   for(const f of data.folders) {
@@ -2055,6 +2121,18 @@ function restorePlan(data) {
   checkBackup(strings(data.favorites) && strings(data.recent) && (data.last===null||typeof data.last==="string") &&
     record(data.settings) && Array.isArray(data.books));
   const usable=id=>known.has(id)&&!blocked.has(id);
+  if(data.history!==undefined){
+    checkBackup(validReadingHistory(data.history));
+    const items=read(HISTORY_KEY,[]);
+    checkBackup(validReadingHistory(items));
+    const map=new Map(items.map(r=>[JSON.stringify([r.book,r.day]),r]));
+    for(const r of data.history){
+      if(!usable(r.book)){counts.skipped++;continue;}
+      const key=JSON.stringify([r.book,r.day]),old=map.get(key);
+      if(!old || old.progress<r.progress){map.set(key,{book:r.book,day:r.day,progress:r.progress});counts.history++;}
+    }
+    if(counts.history) put(HISTORY_KEY,[...map.values()]);
+  }
   if(data.plans!==undefined) {
     checkBackup(Array.isArray(data.plans)&&data.plans.every(validPlan));
     const items=read(PLAN_KEY,[]);
@@ -2215,7 +2293,7 @@ async function restoreBackup(file) {
     const hint=textContent=>el("p",{className:"panel-hint",textContent});
     summary.append(hint(data.version===1?"이전 형식의 파일에는 개인 경전과 폴더만 들어 있습니다.":"전체 백업 v2에서 새로 추가할 항목입니다."));
     for(const [label,count] of [["개인 경전",c.personal],["폴더",c.folders],["즐겨찾기",c.favorites],
-      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["형광펜",c.highlights],["개인 메모",c.memos],["읽기 계획",c.plans],["설정",c.settings]]) {
+      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["형광펜",c.highlights],["개인 메모",c.memos],["읽기 계획",c.plans],["독서 기록",c.history],["설정",c.settings]]) {
       summary.append(el("div",{className:"backup-line"},[label,el("strong",{textContent:String(count)})]));
     }
     summary.append(hint("같은 경전의 진도와 설정은 이 기기 값을 유지합니다. 즐겨찾기·책갈피·형광펜은 합치고 같은 문단은 기기 색과 메모를 유지합니다. 충돌 또는 호환되지 않는 항목 "+c.skipped+"건은 제외합니다."));
@@ -2628,7 +2706,7 @@ function showSettings() {
     const file=el("input",{type:"file",accept:".json,application/json",hidden:true});
     file.onchange=async()=>{if(file.files[0]) await restoreBackup(file.files[0]);file.value="";};
     restoreBtn.onclick=()=>file.click();
-    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 형광펜, 개인 메모, 읽기 계획, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 개인 경전과 메모가 포함된 파일은 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
+    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 형광펜, 개인 메모, 읽기 계획, 독서 기록, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 개인 경전과 메모가 포함된 파일은 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
   }
   openPanel("읽기 설정",content);
 }
@@ -2647,6 +2725,7 @@ function jumpToAnchor(anchor,hit=null) {
   requestAnimationFrame(()=>{
     if(current?.id!==id) return;
     restorePosition({id,mode:"anchor",offset:0,anchor});
+    recordReading(readingPosition);
     if(hit) highlightPassage(hit);
   });
 }
