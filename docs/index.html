@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="경전읽기">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=77">
+<link rel="stylesheet" href="style.css?v=78">
 <title>경전 읽기</title>
 </head>
 <body>
@@ -26,7 +26,12 @@
     <output id="font-size" aria-live="polite">20px</output>
     <button id="bigger" type="button" aria-label="글자 크게">가+</button>
   </div>
-  <button id="reading-options" type="button" aria-label="읽기 설정">읽기 설정</button>
+  <select id="text-view" aria-label="본문 보기">
+    <option value="both">나란히</option>
+    <option value="ko">한글만</option>
+    <option value="orig">한문만</option>
+  </select>
+  <button id="reading-options" type="button" aria-label="읽기 설정">설정</button>
   <button id="restart-reading" type="button" aria-label="처음부터 다시 읽기" title="처음부터 다시 읽기">↻</button>
   <div id="reading-mode-menu" hidden></div>
 </div>
@@ -62,7 +67,7 @@
   <div id="panel-body"></div>
 </dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
-<div id="app-version" aria-label="앱 버전">v77</div>
-<script src="app.js?v=77"></script>
+<div id="app-version" aria-label="앱 버전">v78</div>
+<script src="app.js?v=78"></script>
 </body>
 </html>

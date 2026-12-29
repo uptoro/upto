@@ -105,8 +105,55 @@ let refreshRequest = 0;
 function readingMode() {
   return store.get("readingMode", "scroll") === "page" ? "page" : "scroll";
 }
+const TEXT_VIEWS = ["both","ko","orig"];
+let textView = "both";
+function applyTextView(requested) {
+  const view = $("text-view");
+  const missing = current.paragraphs.filter(p=>!p.orig?.trim()).length;
+  const noOriginal = missing===current.paragraphs.length;
+  textView = noOriginal ? "ko" : TEXT_VIEWS.includes(requested) ? requested : "both";
+  view.value = textView;
+  view.disabled = noOriginal;
+  view.title = noOriginal ? "이 경전에는 한문 원문이 없습니다." : "본문 보기";
+  const article = $("app").querySelector(".text");
+  article.dataset.view = textView;
+  for (const p of article.querySelectorAll("p")) {
+    const orig = p.classList.contains("orig");
+    p.hidden = (orig && (textView==="ko" || !p.textContent.trim())) || (!orig && textView==="orig");
+  }
+  const notice = article.querySelector(".missing-original");
+  notice.hidden = textView!=="orig" || !missing;
+  notice.textContent = "한문 원문이 없는 "+missing+"개 문단은 한글 보기에서 읽을 수 있습니다.";
+}
+// Hidden blocks stay in canonical order so existing anchors keep their meaning.
+function visibleAnchor(anchor,blocks=positionBlocks()) {
+  const i=anchor.block;
+  if (!blocks[i]?.hidden) return anchor;
+  const partner=blocks[i].classList.contains("orig") ? i-1 : i+1;
+  if (blocks[partner] && !blocks[partner].hidden && !blocks[partner].classList.contains("note"))
+    return {block:partner,offset:0};
+  for (let n=i-1;n>=0;n--) if (!blocks[n].hidden) return {block:n,offset:0};
+  for (let n=i+1;n<blocks.length;n++) if (!blocks[n].hidden) return {block:n,offset:0};
+  return anchor;
+}
+function changeTextView(next) {
+  if (!current || !TEXT_VIEWS.includes(next)) return;
+  flushPosition();
+  const saved=readingPosition;
+  applyTextView(next);
+  if (textView==="orig" && current.paragraphs.some(p=>!p.orig?.trim()))
+    toast("한문 원문이 수록된 문단만 표시합니다.");
+  try {store.set("textView",next);} catch {toast("이번 화면에만 보기 방식을 적용했습니다.");}
+  restorePosition(saved);
+}
+function revealBlock(index) {
+  if (positionBlocks()[index]?.hidden) {
+    applyTextView("both");
+    toast("선택한 구절을 보려고 원문과 풀이를 함께 표시합니다.");
+  }
+}
 function positionBlocks() {
-  return $("app").querySelectorAll(".text > p, .text > .note");
+  return $("app").querySelectorAll(".text p, .text > .note");
 }
 function clamp(value, max) {
   return Math.max(0, Math.min(Number(value) || 0, Math.max(0, max)));
@@ -157,7 +204,7 @@ function updatePageHeight() {
 }
 function layoutKey() {
   const app = $("app");
-  return [readingMode(), window.innerWidth, window.innerHeight,
+  return [readingMode(), textView, window.innerWidth, window.innerHeight,
     app.clientWidth, readingMode() === "page" ? app.clientHeight : 0,
     $("bar").offsetHeight, $("font-tools").offsetHeight, $("reader-dock").offsetHeight, focusReserve(),
     store.get("fs", 20), JSON.stringify(styles()), pagePadding()].join(":");
@@ -174,7 +221,7 @@ function characterRect(block, offset) {
   return range.getClientRects()[0] || null;
 }
 function readAnchor(mode, offset) {
-  if (offset <= 1) return { block: 0, offset: 0 };
+  if (offset <= 1) return visibleAnchor({ block: 0, offset: 0 });
   const app = $("app");
   const blocks = positionBlocks();
   const edge = mode === "page"
@@ -184,6 +231,7 @@ function readAnchor(mode, offset) {
   const afterEdge = (r) => !!r && (mode === "page" ? r.right > edge : r.bottom > edge);
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i];
+    if (block.hidden) continue;
     if (!Array.from(block.getClientRects()).some(afterEdge)) continue;
     const length = block.firstChild?.length || 0;
     if (!length) continue;
@@ -248,9 +296,10 @@ function restorePosition(saved) {
       offset = saved.offset;
     } else if (saved?.anchor) {
       const blocks = positionBlocks();
-      const block = blocks[clamp(saved.anchor.block, blocks.length - 1)];
+      const mapped = visibleAnchor(saved.anchor,blocks);
+      const block = blocks[clamp(mapped.block, blocks.length - 1)];
       if (block && (saved.anchor.block !== 0 || saved.anchor.offset !== 0)) {
-        const rect = characterRect(block, saved.anchor.offset);
+        const rect = characterRect(block, mapped.offset);
         if (rect) {
           if (mode === "page") {
             const origin = app.getBoundingClientRect().left + app.clientLeft + pagePadding();
@@ -884,20 +933,24 @@ function openSutra(id) {
   updateChrome();
   const box = el("article", { className: "text" });
   s.paragraphs.forEach((p) => {
-    box.append(el("p", { textContent: p.ko }));
-    if (p.orig) box.append(el("p", { className: "orig", textContent: p.orig }));
+    const pair=el("div",{className:p.orig ? "text-pair" : "text-single"});
+    pair.append(el("p", { textContent: p.ko }));
+    if (p.orig) pair.append(el("p", { className: "orig", textContent: p.orig }));
+    box.append(pair);
   });
+  box.append(el("div",{className:"missing-original",hidden:true}));
   if (s.source) box.append(el("div", { className: "note", textContent: s.source }));
   $("app").replaceChildren(box);
   const saved = store.get(POSITION_PREFIX + id, null);
   const legacy = { id, mode: "scroll", offset: store.get("scroll:" + id, 0) };
-  // Migrate old vertical-only bookmarks even if page mode is selected.
-  if (!saved && readingMode() === "page" && legacy.offset > 0) {
+  // Measure legacy offsets in the original stacked layout before switching views.
+  if (!saved && legacy.offset > 0) {
     $("app").classList.remove("page-mode");
     $("page-controls").hidden = true;
     window.scrollTo(0, legacy.offset);
     legacy.anchor = readAnchor("scroll", window.scrollY);
   }
+  applyTextView(store.get("textView","both"));
   applyReadingMode();
   restorePosition(saved || legacy);
 }
@@ -945,7 +998,7 @@ function showOutline() {
   form.onsubmit=e=>{
     e.preventDefault();
     const row=rows[input.valueAsNumber-1];
-    if(row) move(row.ko);
+    if(row) move(textView==="orig" ? row.orig ?? row.ko : row.ko);
   };
   let active;
   for(const row of rows) {
@@ -954,7 +1007,7 @@ function showOutline() {
       el("small",{textContent:label}),
       el("span",{textContent:row.preview})
     ]);
-    main.onclick=()=>move(row.ko);
+    main.onclick=()=>move(textView==="orig" ? row.orig ?? row.ko : row.ko);
     const line=el("div",{className:"toc-line"},[main]);
     if(row.number===index+1) {
       main.setAttribute("aria-current","location");
@@ -994,14 +1047,16 @@ function followSpokenBlock(session) {
 function markSpokenBlock(session,part,field,offset) {
   if (session !== narration || session.paused || session.part !== part || current !== session.book) return;
   const block = session.rows[session.index][field];
-  const target = positionBlocks()[block];
-  if (!target) return;
+  const blocks = positionBlocks();
+  const mapped = visibleAnchor({block,offset},blocks);
+  const target = blocks[mapped.block];
+  if (!target || (mapped.block!==block && blocks[block]?.parentElement!==target.parentElement)) return;
   if (session.highlight !== target) {
     clearSpokenBlock(session);
     session.highlight = target;
     target.classList.add("spoken-block");
   }
-  session.anchor = {block,offset};
+  session.anchor = mapped;
   followSpokenBlock(session);
 }
 function toggleFollow() {
@@ -1197,7 +1252,7 @@ function chooseSpeech() {
   if (narration) return stopNarration();
   if (!current) return;
   flushPosition();
-  const index = outlineIndex(passageOutline(current), readingPosition?.anchor?.block ?? 0);
+  const index = outlineIndex(passageOutline(current), visibleAnchor(readingPosition?.anchor ?? {block:0,offset:0}).block);
   const paragraph = current.paragraphs[index];
   const panel = $("panel"), box = el("div",{className:"speech-options"});
   const continuous = el("input",{type:"checkbox",checked:false,autocomplete:"off"});
@@ -1404,6 +1459,7 @@ const record = v => v && typeof v==="object" && !Array.isArray(v);
 const strings = v => Array.isArray(v) && v.every(x=>typeof x==="string");
 const settingChecks = {
   fs:v=>inRange(v,12,42), theme:v=>THEMES.includes(v),
+  textView:v=>TEXT_VIEWS.includes(v),
   readingMode:v=>["scroll","page"].includes(v),
   librarySort:v=>["default","title","recent","new"].includes(v),
   collapsedGroups:strings,
@@ -1689,6 +1745,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
 $("back").onclick = showList;
 $("reader-back").onclick = showList;
+$("text-view").onchange = event=>changeTextView(event.target.value);
 $("reading-options").onclick = showSettings;
 $("dock-settings").onclick = showSettings;
 $("focus-toggle").onclick = () => setFocus(true);
@@ -1806,6 +1863,7 @@ function jumpToAnchor(anchor,hit=null) {
   stopNarration();
   if (!current) return;
   const id=current.id;
+  revealBlock(anchor.block);
   if ($("panel").open) $("panel").close();
   requestAnimationFrame(()=>{
     if(current?.id!==id) return;
@@ -1831,7 +1889,7 @@ function showReaderSearch() {
 function addBookmark() {
   if(!current) return;
   flushPosition();
-  const pos=readingPosition||capturePosition(), anchor=pos.anchor;
+  const pos=readingPosition||capturePosition(), anchor=visibleAnchor(pos.anchor);
   const block=positionBlocks()[anchor.block]?.textContent||current.title;
   const snippet=block.slice(anchor.offset,anchor.offset+75).replace(/\s+/g," ");
   const list=bookmarks(current.id);
