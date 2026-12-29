@@ -548,7 +548,9 @@ function showList() {
   ]);
   const marks=el("button",{type:"button",className:"action-button",textContent:"전체 책갈피"});
   marks.onclick=showBookmarks;
-  intro.append(marks);
+  const study=el("button",{type:"button",className:"action-button",textContent:"학습노트"});
+  study.onclick=showStudy;
+  intro.append(el("div",{className:"study-links"},[marks,study]));
   const actions = el("div", { className: "home-actions" });
   const addButton = el("button", { className: "add-sutra", textContent: "＋ 경전 추가", type: "button" });
   addButton.onclick = showImportForm;
@@ -2053,6 +2055,111 @@ async function restoreBackup(file) {
     summary.append(apply,cancel);
     if(!current) openPanel("복원 미리보기",summary);
   } catch(e) {alert(e instanceof SyntaxError?"올바른 JSON 백업 파일을 선택해 주세요.":e.message);}
+}
+
+function studyEntries(books) {
+  const entries=[];
+  for(const book of books) {
+    const colors=inkMap(book), notes=memoList(book);
+    const marks=bookmarkEntries([book],"","","position");
+    if(!colors.size && !notes.length && !marks.length) continue;
+    const rows=passageOutline(book);
+    const byAnchor=new Map(inkAnchors(book).map((key,i)=>[key,rows[i]]));
+    const byBlock=new Map();
+    for(const row of rows) {
+      byBlock.set(row.ko,row);
+      if(row.orig!==null) byBlock.set(row.orig,row);
+    }
+    const group=[];
+    function add(kind,row,body,color="",mark=null) {
+      const p=book.paragraphs[row?.number-1];
+      const place=row?row.number+"문단":mark?"출처":"연결된 문단 없음";
+      const title=[book.title,place,kind,INK[color]].filter(Boolean).join(" · ");
+      const fields=[title,body,mark?.snippet,p?.ko,p?.orig].filter(Boolean);
+      group.push({book,kind,row,mark,color,title,body,paragraph:p,
+        search:fields.join("\n").normalize().toLowerCase()});
+    }
+    for(const [anchor,color] of colors) add("형광펜",byAnchor.get(anchor),"",color);
+    for(const {mark,color} of marks) add("책갈피",byBlock.get(mark.anchor.block),mark.name||"",color,mark);
+    for(const memo of notes) add("메모",byAnchor.get(memo.anchor),memo.text);
+    group.sort((a,b)=>(a.row?.number??Infinity)-(b.row?.number??Infinity));
+    entries.push(...group);
+  }
+  return entries;
+}
+function filterStudy(entries,id,kind,query) {
+  const term=query.trim().normalize().toLowerCase();
+  return entries.filter(e=>(!id||e.book.id===id) && (!kind||e.kind===kind) && e.search.includes(term));
+}
+function studyText(entries) {
+  const parts=entries.map(({title,paragraph,mark,body,kind})=>{
+    const lines=[title];
+    if(paragraph?.orig) lines.push("[원문] "+paragraph.orig);
+    if(paragraph?.ko) lines.push("[한글 풀이] "+paragraph.ko);
+    if(mark?.snippet) lines.push("[책갈피 구절] "+mark.snippet);
+    if(body) lines.push((kind==="메모"?"[개인 메모] ":"[책갈피 이름] ")+body);
+    return lines.join("\n");
+  });
+  return "\uFEFF나의 학습노트 · "+entries.length+"건\n\n"+parts.join("\n\n")+"\n";
+}
+function showStudy() {
+  const entries=studyEntries(sutras);
+  const search=el("input",{type:"search",className:"panel-search",placeholder:"경전 · 구절 · 메모 검색",
+    "aria-label":"학습노트 검색",autocomplete:"off",spellcheck:false});
+  const scope=el("select",{"aria-label":"학습노트 경전"});
+  const kind=el("select",{"aria-label":"기록 종류"});
+  const option=(value,textContent)=>el("option",{value,textContent});
+  scope.append(option("","전체 경전"));
+  for(const book of new Set(entries.map(e=>e.book))) scope.append(option(book.id,book.title));
+  kind.append(option("","전체 기록"));
+  for(const name of ["형광펜","책갈피","메모"]) kind.append(option(name,name));
+  const count=el("span",{role:"status"});
+  const save=el("button",{type:"button",textContent:"텍스트 저장"});
+  const list=el("div"), more=el("button",{type:"button",className:"panel-button",textContent:"더 보기"});
+  const box=el("div",{className:"study"},[search,el("div",{className:"mark-controls"},[scope,kind]),
+    el("div",{className:"study-summary"},[count,save]),
+    el("small",{textContent:"검색 결과 전체를 TXT로 저장합니다. 개인 메모가 포함될 수 있습니다."}),list,more]);
+  let results=[],shown=0;
+  function batch() {
+    for(const item of results.slice(shown,shown+30)) {
+      const {book,row,mark,title,color,body}=item;
+      const card=el("button",{type:"button",className:"panel-button",disabled:!mark&&!row},[
+        el("strong",{textContent:title})]);
+      paintInk(card,color);
+      if(mark?.snippet || row) card.append(el("small",{textContent:mark?.snippet||row.preview}));
+      if(body) card.append(el("span",{textContent:body}));
+      card.onclick=()=>{
+        if(mark) return openBookmark(item);
+        if(!row) return;
+        openSutra(book.id);
+        const block=textView==="orig"?row.orig??row.ko:row.ko;
+        jumpToAnchor({block,offset:0});
+        markParagraph(block);
+      };
+      list.append(card);
+      shown++;
+    }
+    more.hidden=shown>=results.length;
+  }
+  function render() {
+    results=filterStudy(entries,scope.value,kind.value,search.value);
+    shown=0;
+    list.replaceChildren();
+    count.textContent=results.length+"건";
+    save.disabled=!results.length;
+    if(!results.length) list.append(el("p",{className:"panel-hint",textContent:entries.length?
+      "일치하는 기록이 없습니다.":"읽기 화면에서 책갈피를 저장하거나 목차에서 형광펜과 메모를 사용해 보세요."}));
+    batch();
+  }
+  search.oninput=scope.onchange=kind.onchange=render;
+  more.onclick=batch;
+  save.onclick=()=>{
+    if(!results.length) return;
+    try {downloadText("나의-학습노트-"+results.length+"건.txt",studyText(results));}
+    catch {alert("파일을 저장하지 못했습니다. 브라우저의 다운로드 설정을 확인해 주세요.");}
+  };
+  render();
+  openPanel("나의 학습노트",box);
 }
 
 function bookmarkEntries(books,scope="",query="",order="recent") {
