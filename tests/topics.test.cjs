@@ -28,5 +28,34 @@ test('private items cannot be matched and source catalog is not mutated',()=>{
 });
 test('topic asset has a matching version and service worker offline route',()=>{
   const html=fs.readFileSync(path.join(root,'index.html'),'utf8'),sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
-  assert.match(html,/topics\.js\?v=89/);assert.match(sw,/"topics\.js\?v=89"/);assert.match(sw,/"daily\.js", "topics\.js", "app\.js"/);
+  const version=html.match(/>v(\d+)</)[1];
+  assert.ok(html.includes('topics.js?v='+version));assert.ok(sw.includes('"topics.js?v='+version+'"'));assert.match(sw,/"daily\.js", "topics\.js", "app\.js"/);
+});
+test('a lookalike link cannot substitute for a reviewed source',()=>{
+  assert.equal(run('topicRows(data.map(b=>b.id==="heart"?{...b,source:"https://example.org/ABC_IT_K0020_T_001"}:b),"공").length'),2);
+});
+test('topic selector opens each matching outline row with a separate source link',()=>{
+  const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
+  let panel,opened,closed;
+  const ui=vm.createContext({
+    sutras:data,
+    el:(tag,props={},children=[])=>({tag,...props,children,append(child){children.push(child);if(tag==="select")this.value??=child.value;},replaceChildren(){children.length=0;}}),
+    openPanel:(_,box)=>panel=box, $:()=>({close(){closed=true;}}),
+    openSutra:(id,row,origin)=>{opened=[id,row.number,origin];}
+  });
+  vm.runInContext(js+'\n'+app.slice(app.indexOf('function passageOutline('),app.indexOf('function outlineIndex('))+'\nshowTopics()',ui);
+  const [,select,status,list]=panel.children;
+  for(const option of select.children){
+    select.value=option.value;select.onchange();
+    const rows=run('topicRows(data,'+JSON.stringify(option.value)+')');
+    assert.equal(list.children.length,rows.length);
+    assert.ok(status.textContent.startsWith(rows.length+"개"));
+    list.children.forEach(({children:[jump,link]},i)=>{
+      closed=false;jump.onclick();
+      assert.ok(closed);
+      assert.deepEqual(opened,[rows[i].book.id,rows[i].index+1,"주제 탐색"]);
+      assert.equal(link.href,rows[i].source);
+      assert.equal(link.rel,"noopener noreferrer");
+    });
+  }
 });

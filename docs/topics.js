@@ -28,16 +28,32 @@ const STUDY_TOPICS = [
     ["diamond-sutra","應無所住。行於布施","ABC_IT_K0013_T_001","집착 없는 보시"]
   ]]
 ];
+// Only open the reviewed catalog addresses, never arbitrary links from imported text.
+const TOPIC_SOURCES = new Set([
+  "https://kabc.dongguk.edu/m/content/heje?cate=&dataId=ABC_IT_K0020_T_001&itemId=ABC_IT&upPath=",
+  "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0013_T_001&rt=R",
+  "https://cbetaonline.dila.edu.tw/zh/T0779",
+  "https://cbetaonline.dila.edu.tw/zh/T0262",
+  "https://cbetaonline.dila.edu.tw/zh/T0001",
+  "https://kabc.dongguk.edu/m/content/heje?cate=&dataId=ABC_IT_K0054_T_001&itemId=ABC_IT&upPath=",
+  "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0177_T_001",
+  "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0080_T_001&rt=R",
+  "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0650_T_001&rt=R",
+  "https://cbetaonline.dila.edu.tw/zh/T0365",
+  "https://kabc.dongguk.edu/content/view?dataId=ABC_IT_K0453_T_001",
+  "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0119_T_001",
+  "https://cbetaonline.dila.edu.tw/zh/T10n0293_040"
+]);
 function topicRows(books, topic) {
   const entries=STUDY_TOPICS.find(([name])=>name===topic)?.[1]||[];
   return entries.flatMap(([id,marker,sourceTag,reason])=>{
     if(id.startsWith("my-") || id==="sample-long") return [];
     const book=books.find(b=>b.id===id);
     if(!book || !Array.isArray(book.paragraphs)) return [];
-    const source=(book.source||"").match(/https:\/\/[^\s·]+/gu)?.find(u=>u.includes(sourceTag));
+    const source=(book.source||"").match(/https:\/\/[^\s·]+/gu)?.find(u=>TOPIC_SOURCES.has(u) && u.includes(sourceTag));
     if(!source) return [];
-    const matches=book.paragraphs.flatMap((p,i)=>p.orig?.includes(marker)&&p.ko?.trim()?[i]:[]);
-    if(matches.length!==1) return [];
+    const matches=book.paragraphs.flatMap((p,i)=>p.orig?.includes(marker)?[i]:[]);
+    if(matches.length!==1 || !book.paragraphs[matches[0]].ko?.trim()) return [];
     return [{book,index:matches[0],reason,source}];
   });
 }
@@ -47,18 +63,19 @@ function showTopics() {
   const list=el("div",{className:"topic-results"});
   for(const [name] of STUDY_TOPICS) select.append(el("option",{value:name,textContent:name}));
   const box=el("div",{className:"review topic-panel"},[
-    el("p",{className:"panel-hint",textContent:"수록 원문과 출처에 근거한 학습용 태그입니다. 경전 전체의 분류가 아니며, 연기는 관련 조건과 원인도 함께 살핍니다."}),select,status,list]);
+    el("p",{className:"panel-hint",textContent:"주제를 고르면 관련 구절로 바로 이동할 수 있어요."}),select,status,list]);
   function render() {
     list.replaceChildren();
     const rows=topicRows(sutras,select.value);
-    status.textContent=rows.length?rows.length+"개 구절 · 원문과 풀이를 함께 확인하세요.":"현재 확인할 수 있는 구절이 없습니다.";
+    status.textContent=rows.length?rows.length+"개 구절 · "+(select.value==="연기·조건"?"원인과 조건을 살펴보는 관련 구절도 포함합니다.":"구절을 누르면 본문이 열립니다."):"현재 확인할 수 있는 구절이 없습니다.";
     for(const {book,index,reason,source} of rows) {
       const row=passageOutline(book)[index];
       const jump=el("button",{className:"panel-button",type:"button"},[
         el("strong",{textContent:book.title+" · "+row.number+"문단"}),
-        el("small",{textContent:reason+" · "+row.preview})]);
+        el("span",{textContent:reason}),
+        el("small",{textContent:row.preview})]);
       jump.onclick=()=>{$("panel").close();openSutra(book.id,row,"주제 탐색");};
-      const link=el("a",{href:source,target:"_blank",rel:"noopener noreferrer",textContent:"수록 출처 확인 (새 창)"});
+      const link=el("a",{href:source,target:"_blank",rel:"noopener noreferrer","aria-label":book.title+" 수록 출처 확인 (새 창)",textContent:(source.includes("/heje?")?"경전 해제":source.includes("cbetaonline.")?"CBETA":"동국대 불교학술원")+" ↗"});
       list.append(el("div",{className:"topic-result"},[jump,link]));
     }
   }
