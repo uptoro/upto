@@ -1176,9 +1176,7 @@ function checkpointAudio(session,index,field,offset=0) {
     session.warned = true;
   }
 }
-function audioPoint(book) {
-  const key = AUDIO_PREFIX + book.id;
-  const saved = unsavedAudio.get(key) || store.get(key,null);
+function audioPoint(book,saved=unsavedAudio.get(AUDIO_PREFIX+book.id) || store.get(AUDIO_PREFIX+book.id,null)) {
   if (!saved || saved.count !== book.paragraphs.length) return null;
   const {index,mode,field,offset,length} = saved;
   const choice = speechModes.find(m=>m.id===mode);
@@ -1400,6 +1398,217 @@ function listenParagraph(mode="ko",index,continuous=false,follow=false,resume=nu
   speakNext();
 }
 
+const BACKUP_FORMAT = "sutra-personal-backup";
+const inRange = (v,min,max) => Number.isFinite(v) && v>=min && v<=max;
+const record = v => v && typeof v==="object" && !Array.isArray(v);
+const strings = v => Array.isArray(v) && v.every(x=>typeof x==="string");
+const settingChecks = {
+  fs:v=>inRange(v,12,42), theme:v=>THEMES.includes(v),
+  readingMode:v=>["scroll","page"].includes(v),
+  librarySort:v=>["default","title","recent","new"].includes(v),
+  collapsedGroups:strings,
+  readerStyle:v=>record(v) && Object.keys(v).every(k=>Object.hasOwn(STYLE_DEFAULTS,k)) &&
+    Object.hasOwn(FONT_FAMILIES,v.family) && ["400","600"].includes(v.weight) &&
+    inRange(v.leading,1.2,2.5) && inRange(v.gap,0,2.2) &&
+    inRange(v.margin,10,46) && inRange(v.spacing,0,.12),
+  [SPEECH_KEY]:v=>record(v) && speechRates.includes(v.rate) &&
+    typeof v.ko==="string" && typeof v.orig==="string"
+};
+function backupRead(key,fallback) {
+  const raw=localStorage.getItem(key);
+  return raw===null ? fallback : JSON.parse(raw);
+}
+function fullBackup() {
+  const read=backupRead;
+  const personal=read("mySutras",[]), folders=read("myFolders",[]);
+  const settings={};
+  for (const key of Object.keys(settingChecks)) {
+    const value=read(key);
+    if(value!==undefined) settings[key]=value;
+  }
+  const ids=new Set([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>s.id));
+  // Include progress for built-ins even when their catalog is temporarily offline.
+  for(let i=0;i<localStorage.length;i++) {
+    const id=localStorage.key(i)?.match(/^(?:readingPosition|scroll|bookmarks|audioPosition):(.+)$/)?.[1];
+    if(id && !id.startsWith("my-")) ids.add(id);
+  }
+  const books=[];
+  for(const id of ids) {
+    const position=read(POSITION_PREFIX+id), scroll=read("scroll:"+id);
+    const bookmarks=read("bookmarks:"+id,[]);
+    const audio=unsavedAudio.get(AUDIO_PREFIX+id) || read(AUDIO_PREFIX+id);
+    if(position || scroll!=null || bookmarks.length || audio)
+      books.push({id,position,scroll,bookmarks,audio});
+  }
+  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),personal,folders,
+    favorites:read("favorites",[]),recent:read("recentSutras",[]),last:read("last",null),settings,books};
+}
+function checkBackup(ok) {
+  if(!ok) throw Error("백업 파일의 항목이나 버전을 확인해 주세요.");
+}
+function restorePlan(data) {
+  checkBackup(data?.format===BACKUP_FORMAT && [1,2].includes(data.version) &&
+    Array.isArray(data.personal) && Array.isArray(data.folders));
+  const changes=[], before=new Map();
+  function read(key,fallback) {
+    const raw=localStorage.getItem(key);
+    before.set(key,raw);
+    return raw===null ? fallback : JSON.parse(raw);
+  }
+  function put(key,value) {
+    const raw=JSON.stringify(value);
+    if(raw!==before.get(key)) changes.push({key,raw});
+  }
+  const folders=read("myFolders",[]), personal=read("mySutras",[]);
+  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,settings:0,recent:0,last:0,skipped:0};
+  const known=new Map([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>[s.id,s]));
+  const seen=new Set(), blocked=new Set();
+  for(const f of data.folders) {
+    checkBackup(typeof f?.id==="string" && f.id.startsWith("folder-") && !seen.has(f.id) &&
+      typeof f.name==="string" && f.name.trim());
+    seen.add(f.id);
+    const existing=folders.find(x=>x.id===f.id);
+    if(!existing) { folders.push({id:f.id,name:f.name});counts.folders++; }
+    else if(existing.name!==f.name) {blocked.add(f.id);counts.skipped++;}
+  }
+  for(const s of data.personal) {
+    checkBackup(typeof s?.id==="string" && s.id.startsWith("my-") && !seen.has(s.id) &&
+      typeof s.title==="string" && s.title.trim() && Array.isArray(s.paragraphs) && s.paragraphs.length &&
+      s.paragraphs.every(p=>typeof p?.ko==="string" && (p.orig==null || typeof p.orig==="string")));
+    seen.add(s.id);
+    const existing=known.get(s.id);
+    if(existing) {
+      if(JSON.stringify(existing.paragraphs)!==JSON.stringify(s.paragraphs)) {
+        blocked.add(s.id);counts.skipped++;
+      }
+      continue;
+    }
+    const book={id:s.id,title:s.title,group:"내 경전",
+      subtitle:typeof s.subtitle==="string"?s.subtitle:s.paragraphs.length+"개 문단",
+      source:typeof s.source==="string"?s.source:"사용자가 직접 추가한 경전입니다.",
+      folderId:!blocked.has(s.folderId)&&folders.some(f=>f.id===s.folderId)?s.folderId:null,
+      paragraphs:s.paragraphs.map(p=>({ko:p.ko,...(p.orig?{orig:p.orig}:{})}))};
+    personal.push(book);known.set(book.id,book);counts.personal++;
+  }
+  if(counts.folders) put("myFolders",folders);
+  if(counts.personal) put("mySutras",personal);
+  const plan={changes,before,counts,personal};
+  if(data.version===1) return plan;
+  checkBackup(strings(data.favorites) && strings(data.recent) && (data.last===null||typeof data.last==="string") &&
+    record(data.settings) && Array.isArray(data.books));
+  const usable=id=>known.has(id)&&!blocked.has(id);
+  for(const [key,ids] of [["favorites",data.favorites],["recentSutras",data.recent]]) {
+    const old=read(key,[]), added=[...new Set(ids)].filter(id=>!old.includes(id));
+    const valid=added.filter(usable);
+    counts.skipped+=added.length-valid.length;
+    if(key==="favorites") counts.favorites=valid.length;
+    else counts.recent=valid.length;
+    if(valid.length) put(key,old.concat(valid));
+  }
+  if(data.last && usable(data.last) && !read("last",null)) {put("last",data.last);counts.last++;}
+  for(const [key,validate] of Object.entries(settingChecks)) {
+    if(!Object.hasOwn(data.settings,key)) continue;
+    const value=data.settings[key];
+    checkBackup(validate(value));
+    const old=read(key);
+    if(old===undefined) {put(key,value);counts.settings++;}
+    else if(JSON.stringify(old)!==JSON.stringify(value)) counts.skipped++;
+  }
+  const handled=new Set();
+  for(const row of data.books) {
+    checkBackup(typeof row?.id==="string" && !handled.has(row.id) && Array.isArray(row.bookmarks));
+    const {id,position,scroll,audio}=row;
+    handled.add(id);
+    if(!usable(id)) {counts.skipped++;continue;}
+    const book=known.get(id);
+    const blocks=book.paragraphs.flatMap(p=>p.orig?[p.ko,p.orig]:[p.ko]);
+    if(book.source) blocks.push(book.source);
+    const validAnchor=a=>Number.isInteger(a?.block)&&inRange(a.block,0,blocks.length-1)&&
+      Number.isInteger(a.offset)&&inRange(a.offset,0,blocks[a.block].length);
+    if(position!=null || scroll!=null) {
+      const old=read(POSITION_PREFIX+id), legacy=read("scroll:"+id);
+      const valid=!position || (position.id===id && ["scroll","page"].includes(position.mode) &&
+        inRange(position.offset,0,Number.MAX_SAFE_INTEGER) && validAnchor(position.anchor) &&
+        inRange(position.progress,0,1));
+      if(!valid || (scroll!=null&&!inRange(scroll,0,Number.MAX_SAFE_INTEGER)) || old!=null || legacy!=null) counts.skipped++;
+      else {
+        if(position) put(POSITION_PREFIX+id,position);
+        if(scroll!=null) put("scroll:"+id,scroll);
+        counts.positions++;
+      }
+    }
+    if(audio) {
+      const key=AUDIO_PREFIX+id;
+      if(!audioPoint(book,audio) || read(key)!=null || unsavedAudio.has(key)) counts.skipped++;
+      else {put(key,audio);counts.audio++;}
+    }
+    const key="bookmarks:"+id, list=read(key,[]), initial=list.length;
+    for(const mark of row.bookmarks) {
+      checkBackup(typeof mark?.id==="string" && typeof mark.snippet==="string" && Number.isFinite(mark.date));
+      if(!validAnchor(mark.anchor)) {counts.skipped++;continue;}
+      if(list.some(x=>x.anchor.block===mark.anchor.block && x.anchor.offset===mark.anchor.offset)) continue;
+      let markId=mark.id;
+      while(list.some(x=>x.id===markId)) markId+="-copy";
+      list.push({...mark,id:markId});counts.marks++;
+    }
+    if(list.length!==initial) put(key,list);
+  }
+  return plan;
+}
+function applyBackup({changes,before}) {
+  const written=[];
+  for(const [key,raw] of before) if(localStorage.getItem(key)!==raw)
+    throw Error("서재가 변경되었습니다. 파일을 다시 선택해 주세요.");
+  try {
+    for(const change of changes) {
+      localStorage.setItem(change.key,change.raw);
+      written.push(change);
+    }
+  } catch {
+    for(const {key,raw} of written.reverse()) {
+      if(localStorage.getItem(key)!==raw) continue;
+      const previous=before.get(key);
+      if(previous===null) localStorage.removeItem(key);
+      else localStorage.setItem(key,previous);
+    }
+    throw Error("복원하지 못했습니다. 기기의 저장 공간을 확인해 주세요.");
+  }
+}
+function exportBackup() {
+  try {
+    const data=fullBackup();
+    restorePlan(data);
+    downloadText("경전-전체백업-"+data.createdAt.slice(0,10)+".json",JSON.stringify(data),"application/json");
+  } catch { alert("전체 백업을 만들지 못했습니다. 기기 저장소와 서재 데이터를 확인해 주세요."); }
+}
+async function restoreBackup(file) {
+  try {
+    const data=JSON.parse(await file.text());
+    const plan=restorePlan(data), c=plan.counts;
+    const summary=el("div",{className:"backup-preview"});
+    const hint=textContent=>el("p",{className:"panel-hint",textContent});
+    summary.append(hint(data.version===1?"이전 형식의 파일에는 개인 경전과 폴더만 들어 있습니다.":"전체 백업 v2에서 새로 추가할 항목입니다."));
+    for(const [label,count] of [["개인 경전",c.personal],["폴더",c.folders],["즐겨찾기",c.favorites],
+      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["설정",c.settings]]) {
+      summary.append(el("div",{className:"backup-line"},[label,el("strong",{textContent:String(count)})]));
+    }
+    summary.append(hint("같은 경전의 진도와 설정은 이 기기 값을 유지합니다. 즐겨찾기와 책갈피는 합칩니다. 충돌 또는 호환되지 않는 항목 "+c.skipped+"건은 제외합니다."));
+    const apply=el("button",{type:"button",className:"panel-button",disabled:!plan.changes.length,
+      textContent:plan.changes.length?"기존 서재에 병합 복원":"새로 추가할 자료가 없습니다"});
+    apply.onclick=()=>{
+      try {applyBackup(plan);} catch(e) {alert(e.message);return;}
+      sutras=sutras.filter(s=>!s.id.startsWith("my-")).concat(plan.personal);
+      Object.assign(speechSettings,readSpeechSettings());
+      librarySort=store.get("librarySort","default");
+      $("panel").close();libraryTab="all";libraryQuery="";applySettings();showList();toast("백업을 서재에 병합했습니다.");
+    };
+    const cancel=el("button",{type:"button",className:"panel-button",textContent:"취소"});
+    cancel.onclick=showSettings;
+    summary.append(apply,cancel);
+    if(!current) openPanel("복원 미리보기",summary);
+  } catch(e) {alert(e instanceof SyntaxError?"올바른 JSON 백업 파일을 선택해 주세요.":e.message);}
+}
+
 let swipeStart = null;
 $("listen").onclick = chooseSpeech;
 $("audio-toggle").onclick = toggleNarration;
@@ -1569,13 +1778,13 @@ function showSettings() {
   };
   content.append(reset);
   if (!current) {
-    const exportBtn=el("button",{type:"button",className:"panel-button",textContent:"내 경전 백업 파일 저장"});
+    const exportBtn=el("button",{type:"button",className:"panel-button",textContent:"전체 백업 저장 (.json)"});
     exportBtn.onclick=exportBackup;
-    const restoreBtn=el("button",{type:"button",className:"panel-button",textContent:"백업에서 내 경전 가져오기"});
+    const restoreBtn=el("button",{type:"button",className:"panel-button",textContent:"백업 복원 · 미리보기"});
     const file=el("input",{type:"file",accept:".json,application/json",hidden:true});
     file.onchange=async()=>{if(file.files[0]) await restoreBackup(file.files[0]);file.value="";};
     restoreBtn.onclick=()=>file.click();
-    content.append(el("p",{className:"panel-hint",textContent:"개인 경전과 폴더는 이 기기에 저장됩니다. 앱을 삭제하거나 웹사이트 데이터를 지우기 전에 백업해 주세요."}),exportBtn,restoreBtn,file);
+    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 개인 경전이 포함된 파일은 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
   }
   openPanel("읽기 설정",content);
 }
@@ -1584,35 +1793,6 @@ function downloadText(name,text,type="text/plain;charset=utf-8") {
   const a=el("a",{href:url,download:name.replace(/[\\/:*?"<>|]/g,"_")});
   document.body.append(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
-}
-function exportBackup() {
-  const personal=store.get("mySutras",[]),folders=store.get("myFolders",[]);
-  const data={format:"sutra-personal-backup",version:1,personal,folders};
-  downloadText("경전-개인서재-"+new Date().toISOString().slice(0,10)+".json",JSON.stringify(data,null,2),"application/json");
-}
-async function restoreBackup(file) {
-  try {
-    const data=JSON.parse(await file.text());
-    if(data.format!=="sutra-personal-backup"||data.version!==1||!Array.isArray(data.personal)||!Array.isArray(data.folders)) throw Error("지원하지 않는 백업 파일입니다.");
-    const validFolders=data.folders.every(f=>f && typeof f.id==="string" && f.id.startsWith("folder-") && typeof f.name==="string" && f.name.trim());
-    const validPersonal=data.personal.every(s=>s && typeof s.id==="string" && s.id.startsWith("my-") && typeof s.title==="string" && s.title.trim() &&
-      Array.isArray(s.paragraphs) && s.paragraphs.length && s.paragraphs.every(p=>p&&typeof p.ko==="string"&&(p.orig==null||typeof p.orig==="string")));
-    if(!validFolders||!validPersonal) throw Error("백업 파일의 데이터 형식이 올바르지 않습니다.");
-    const oldFolders=store.get("myFolders",[]),oldPersonal=store.get("mySutras",[]);
-    const folders=[...oldFolders],personal=[...oldPersonal];
-    let added=0;
-    for(const folder of data.folders) if(!folders.some(f=>f.id===folder.id)) folders.push({id:folder.id,name:folder.name});
-    for(const s of data.personal) if(!personal.some(x=>x.id===s.id)) {
-      personal.push({ id:s.id,title:s.title,group:"내 경전",subtitle:typeof s.subtitle==="string"?s.subtitle:s.paragraphs.length+"개 문단",
-        source:typeof s.source==="string"?s.source:"사용자가 직접 추가한 경전입니다.",folderId:folders.some(f=>f.id===s.folderId)?s.folderId:null,
-        paragraphs:s.paragraphs.map(p=>({ko:p.ko,...(p.orig?{orig:p.orig}:{})})) }); added++;
-    }
-    if(!confirm("새 개인 경전 "+added+"편과 폴더를 가져올까요? 기존 경전은 덮어쓰지 않습니다.")) return;
-    try { store.set("myFolders",folders);store.set("mySutras",personal); }
-    catch(e) {store.set("myFolders",oldFolders);store.set("mySutras",oldPersonal);throw Error("저장 공간이 부족합니다. 기존 데이터는 보존했습니다.");}
-    sutras=sutras.filter(s=>!s.id.startsWith("my-")).concat(personal);
-    $("panel").close();libraryTab="personal";libraryQuery="";showList();toast(added+"편을 가져왔습니다.");
-  } catch(e) {alert(e.message||"백업을 읽지 못했습니다.");}
 }
 function jumpToAnchor(anchor,hit=null) {
   stopNarration();

@@ -326,3 +326,7 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
   color:var(--bg); background:var(--accent); padding:12px 14px;
 }
 .speech-options .audio-resume:enabled small { color:inherit; }
+
+.backup-line { display:flex; justify-content:space-between; gap:8px; padding:7px 4px; font-size:14px; border-bottom:1px solid var(--line); }
+.backup-line strong { color:var(--accent); font-variant-numeric:tabular-nums; }
+.backup-preview .panel-button:enabled:first-of-type { background:var(--accent); color:var(--bg); text-align:center; }

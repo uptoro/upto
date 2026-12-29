@@ -966,3 +966,83 @@ test("storage failure keeps session checkpoint and missing local voice disables 
   assert.equal(a.chooser().disabled,true);
   assert.equal(a.spoken.length,2);
 });
+
+function backupEnv() {
+  const env=appContext(), {ctx,store,run}=env;
+  ctx.localStorage.removeItem=k=>store.delete(k);
+  ctx.localStorage.key=i=>[...store.keys()][i];
+  Object.defineProperty(ctx.localStorage,"length",{get:()=>store.size});
+  run("sutras=data.slice()");
+  return env;
+}
+function backupFixture() {
+  const a=backupEnv();
+  a.run(`
+    store.set("myFolders",[{id:"folder-1",name:"공부"}]);
+    store.set("mySutras",[{id:"my-1",title:"내 글",folderId:"folder-1",paragraphs:[{ko:"개인 자료"}]}]);
+    store.set("favorites",["heart","my-1"]);
+    store.set("last","heart");store.set("recentSutras",["heart","my-1"]);
+    store.set("theme","dark");store.set("fs",23);store.set("readingMode","page");
+    store.set("readerStyle",STYLE_DEFAULTS);store.set("librarySort","recent");store.set("collapsedGroups",["내 경전"]);
+    store.set(SPEECH_KEY,{rate:1.25,ko:"",orig:""});
+    store.set("readingPosition:heart",{id:"heart",mode:"page",offset:375,progress:0.4,anchor:{block:0,offset:2},layout:"old"});
+    store.set("scroll:heart",200);store.set("scroll:my-1",77);
+    store.set("audioPosition:my-1",{index:0,mode:"ko",field:"ko",offset:1,length:5,count:1});
+    store.set("bookmarks:my-1",[{id:"m",snippet:"자료",date:1,anchor:{block:0,offset:3}}]);
+    store.set("foreign-secret","private");
+  `);
+  return JSON.parse(a.run("JSON.stringify(fullBackup())"));
+}
+test("full backup round trip restores both position formats, favorites, settings and personal audio",()=>{
+  const {ctx,run,store}=backupEnv();
+  ctx.file=backupFixture();
+  assert.ok(!JSON.stringify(ctx.file).includes("foreign-secret"));
+  assert.ok(!JSON.stringify(ctx.file).includes(ctx.data[0].paragraphs[0].ko));
+  run("const plan=restorePlan(file)");
+  assert.equal(store.size,0);
+  run("applyBackup(plan)");
+  assert.deepEqual(JSON.parse(store.get("favorites")),["heart","my-1"]);
+  assert.equal(JSON.parse(store.get("readingPosition:heart")).anchor.offset,2);
+  assert.equal(store.get("scroll:my-1"),"77");
+  assert.equal(store.get("scroll:heart"),"200");
+  assert.equal(run('audioPoint(plan.personal[0]).offset'),1);
+  assert.equal(run('readSpeechSettings().rate'),1.25);
+  assert.equal(run('bookmarks("my-1").length'),1);
+  assert.equal(run('readingMode()'),"page");
+  assert.equal(run('restorePlan(file).changes.length'),0);
+});
+test("V1 restores only private folders and books, ignoring injected state",()=>{
+  const {ctx,run,store}=backupEnv();
+  ctx.file={...backupFixture(),version:1};
+  run("applyBackup(restorePlan(file))");
+  assert.deepEqual([...store.keys()],["myFolders","mySutras"]);
+});
+test("existing favorites merge, local positions win, conflicting personal text never receives marks",()=>{
+  const {ctx,run,store}=backupEnv();
+  ctx.file=backupFixture();
+  run('store.set("favorites",["local"]);store.set("scroll:heart",91);store.set("theme","sepia");store.set("mySutras",[{id:"my-1",paragraphs:[{ko:"다른 글"}]}]);applyBackup(restorePlan(file))');
+  assert.deepEqual(JSON.parse(store.get("favorites")),["local","heart"]);
+  assert.equal(store.get("scroll:heart"),"91");
+  assert.equal(store.has("readingPosition:heart"),false);
+  assert.equal(store.has("bookmarks:my-1"),false);
+  assert.equal(store.get("theme"),'"sepia"');
+});
+test("unsupported backups, malformed settings and stale previews cannot overwrite local changes",()=>{
+  const {ctx,run,store}=backupEnv();
+  ctx.file=backupFixture();
+  assert.throws(()=>run("restorePlan({...file,version:99})"));
+  assert.throws(()=>run("restorePlan({...file,settings:{fs:-1}})"));
+  assert.equal(store.size,0);
+  run('const plan=restorePlan(file);store.set("favorites",["new"])');
+  assert.throws(()=>run("applyBackup(plan)"));
+  assert.equal(store.size,1);
+});
+test("quota error rolls back only keys written by this restore",()=>{
+  const {ctx,run,store}=backupEnv();
+  ctx.file=backupFixture();
+  store.set("favorites",'["old"]');store.set("unrelated","keep");
+  const old=ctx.localStorage.setItem;
+  ctx.localStorage.setItem=(k,v)=>{if(k==="theme") throw Error("full");old(k,v)};
+  assert.throws(()=>run("applyBackup(restorePlan(file))"));
+  assert.deepEqual([...store],[["favorites",'["old"]'],["unrelated","keep"]]);
+});
