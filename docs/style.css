@@ -304,3 +304,10 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
   border-radius:13px; text-overflow:ellipsis;
 }
 .speech-settings .panel-hint { margin:6px 0 0; }
+
+.speech-continuous {
+  display:flex; align-items:center; gap:10px; padding:12px; border-radius:17px;
+  background:var(--bg); font-size:15px; font-weight:650; cursor:pointer;
+}
+.speech-continuous input { flex:none; width:21px; height:21px; margin:0; }
+.speech-continuous small { display:block; margin-top:3px; font-size:12px; line-height:1.5; font-weight:400; color:var(--muted); }

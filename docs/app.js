@@ -981,7 +981,7 @@ function renderTransport() {
   $("audio-track").hidden = !session;
   if (!session) return;
   const {index,paused} = session;
-  $("audio-number").textContent = (index+1)+"문단";
+  $("audio-number").textContent = (session.continuous ? "연속 " : "") + (index+1)+"문단";
   $("audio-prev").disabled = index === 0;
   $("audio-next").disabled = index === current.paragraphs.length-1;
   $("audio-toggle").textContent = paused ? "▶ 계속" : "Ⅱ 일시정지";
@@ -1019,7 +1019,7 @@ function toggleNarration() {
 }
 function moveNarration(delta) {
   if (!narration || !current) return;
-  const {index,mode} = narration;
+  const {index,mode,continuous} = narration;
   const target = index + delta;
   const paragraph = current.paragraphs[target];
   if (!paragraph) return;
@@ -1030,7 +1030,7 @@ function moveNarration(delta) {
   stopNarration();
   restorePosition({id:current.id,mode:"anchor",offset:0,
     anchor:{block:mode==="ko" ? row.ko : row.orig,offset:0}});
-  listenParagraph(mode,target);
+  listenParagraph(mode,target,continuous);
   if (narration && (control === $("audio-prev") || control === $("audio-next"))) {
     (control.disabled ? $("audio-toggle") : control).focus({preventScroll:true});
   }
@@ -1126,11 +1126,17 @@ function chooseSpeech() {
   const index = outlineIndex(passageOutline(current), readingPosition?.anchor?.block ?? 0);
   const paragraph = current.paragraphs[index];
   const panel = $("panel"), box = el("div",{className:"speech-options"});
+  const continuous = el("input",{type:"checkbox",checked:false,autocomplete:"off"});
+  const autoplay = el("label",{className:"speech-continuous"},[
+    continuous,el("span",{textContent:"다음 문단 연속 재생"},[
+      el("small",{textContent:"이번 듣기에만 적용하고 경전 끝에서 멈춥니다."})
+    ])
+  ]);
   const buttons = speechModes.map(({id,label}) => {
     const button = el("button",{type:"button",className:"panel-button"},[label,el("small")]);
     button.onclick = () => {
       panel.close();
-      listenParagraph(id,index);
+      listenParagraph(id,index,continuous.checked);
     };
     return button;
   });
@@ -1178,7 +1184,7 @@ function chooseSpeech() {
       : "기기에 설치된 음성만 사용합니다.";
   }
   refresh.onclick = update;
-  box.append(el("p",{className:"panel-hint",textContent:"한문은 중국어 발음으로 읽습니다. 한국식 한자 독음과 다릅니다."}),
+  box.append(autoplay,el("p",{className:"panel-hint",textContent:"한문은 중국어 발음으로 읽습니다. 한국식 한자 독음과 다릅니다."}),
     ...buttons,settings,note,refresh);
   update();
   openPanel((index+1)+"문단 듣기",box);
@@ -1186,7 +1192,18 @@ function chooseSpeech() {
   engine?.addEventListener?.("voiceschanged",update);
   panel.addEventListener("close",()=>engine?.removeEventListener?.("voiceschanged",update),{once:true});
 }
-function listenParagraph(mode="ko",index) {
+function finishContinuous() {
+  stopNarration(false);
+  const stay = el("button",{type:"button",className:"panel-button",textContent:"본문으로 돌아가기"});
+  const browse = el("button",{type:"button",className:"panel-button",textContent:"다음 경전 선택"});
+  stay.onclick = () => $("panel").close();
+  browse.onclick = () => { $("panel").close(); showList(); };
+  openPanel("연속 재생 완료",el("div",{},[
+    el("p",{className:"panel-hint",textContent:current.title+" 마지막 문단까지 들었습니다."}),
+    stay,browse
+  ]));
+}
+function listenParagraph(mode="ko",index,continuous=false) {
   if (narration) return stopNarration();
   if (!current) return;
   if (index == null) {
@@ -1200,7 +1217,7 @@ function listenParagraph(mode="ko",index) {
   const {queue,reason} = options.find(o => o.id === mode);
   if (reason) return speechHint(reason);
 
-  const session = narration = {engine,index,mode,paused:false,next:speakNext,
+  const session = narration = {engine,index,mode,continuous,book:current,paused:false,next:speakNext,
     timeout:90000 / Math.min(1,speechSettings.rate)};
   const fail = session.fail = () => {
     if (session !== narration) return;
@@ -1219,7 +1236,21 @@ function listenParagraph(mode="ko",index) {
       session.retry = null;
     }
     if (!rest) {
-      if (!queue.length) return stopNarration(false);
+      if (!queue.length) {
+        if (!session.continuous || current !== session.book || document.visibilityState === "hidden")
+          return stopNarration(false);
+        const next = session.index + 1;
+        if (next >= current.paragraphs.length) return finishContinuous();
+        // Check local voices again. Never skip a paragraph or silently change modes.
+        const following = speechOptions(current.paragraphs[next]).options.find(o => o.id === mode);
+        if (following.reason) {
+          stopNarration(false);
+          return speechHint((next+1)+"문단 앞에서 연속 재생을 멈췄습니다. "+following.reason);
+        }
+        queue.push(...following.queue);
+        session.index = next;
+        speechButton(true,next+1);
+      }
       ({text:rest,voice} = queue.shift());
     }
     let end = retryLength || Math.min(rest.length, 140);
@@ -1239,7 +1270,7 @@ function listenParagraph(mode="ko",index) {
         if (session !== narration || session.part !== part) return;
         clearTimeout(session.timer);
         session.part = null;
-        if (!rest && !queue.length) return stopNarration(false);
+        if (!rest && !queue.length && !session.continuous) return stopNarration(false);
         speakNext();
       };
       session.timer = setTimeout(fail, session.timeout);

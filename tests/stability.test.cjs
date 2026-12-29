@@ -529,14 +529,17 @@ test("chooser refreshes installed voices, needs explicit click and releases list
   el.close=()=>closed();
   engine.getVoices=()=>[];
   run("openPanel=show;chooseSpeech()");
-  const [,ko,orig,both]=box.children;
+  const [autoplay,,ko,orig,both]=box.children;
+  assert.equal(autoplay.children[0].checked,false);
   assert.ok(ko.disabled&&orig.disabled&&both.disabled);
   engine.getVoices=()=>[voice,chinese];
   changed();
   assert.ok(!ko.disabled&&!orig.disabled&&!both.disabled);
   assert.match(orig.lastChild.textContent,/Local Chinese/);
   assert.equal(spoken.length,0);
+  autoplay.children[0].checked=true;
   both.onclick();
+  assert.equal(run("narration.continuous"),true);
   assert.equal(changed,null);
   assert.equal(spoken[0].voice,chinese);
   run("stopNarration()");
@@ -678,7 +681,7 @@ test("settings panel lists matching local voices only and does not autoplay on c
   el.addEventListener=()=>{};
   engine.getVoices=()=>[voice,chinese,{lang:"ko",localService:false},{lang:"en",localService:true}];
   run("openPanel=show;chooseSpeech()");
-  const [rate,ko,zh]=box.children[4].children.map(row=>row.lastChild);
+  const [rate,ko,zh]=box.children.find(row=>row.className==="speech-settings").children.map(row=>row.lastChild);
   assert.equal(ko.children.length,2);
   assert.equal(zh.children.length,2);
   rate.value="1.5";rate.onchange();
@@ -686,4 +689,107 @@ test("settings panel lists matching local voices only and does not autoplay on c
   zh.value=zh.children[1].value;zh.onchange();
   assert.deepEqual(JSON.parse(store.get("sutraSpeechSettings")),{rate:1.5,ko:ko.value,orig:zh.value});
   assert.equal(spoken.length,0);
+});
+
+function continuousContext() {
+  const env=transportContext();
+  const {ctx,run,nodes}=env;
+  const panels=[];
+  ctx.document.createElement=()=>({append(...items){this.children=(this.children||[]).concat(items)},setAttribute(){}});
+  ctx.recordPanel=(title,content)=>panels.push({title,content});
+  ctx.browseCount=0;
+  nodes.panel={close(){}};
+  run('openPanel=recordPanel;showList=()=>browseCount++;current.title="연습"');
+  return {...env,panels};
+}
+test("continuous Korean follows the entire library in order and stops at each book",()=>{
+  const {run,ctx,spoken,panels,store}=continuousContext();
+  let count=0;
+  for (const book of data) {
+    ctx.book=book;
+    run('current=book;listenParagraph("ko",0,true)');
+    for (const [index,p] of book.paragraphs.entries()) {
+      let result="";
+      while (run("narration?.index")===index) {
+        assert.equal(spoken.length,count+1);
+        const part=spoken[count++];
+        result+=part.text;
+        part.onend();
+        part.onend();
+        assert.ok(count<20000);
+      }
+      assert.equal(result.replace(/\s/g,""),p.ko.replace(/\s/g,""));
+    }
+    assert.equal(run("narration"),null);
+    assert.equal(spoken.length,count);
+    assert.equal(panels.at(-1).title,"연속 재생 완료");
+  }
+  assert.equal(panels.length,data.length);
+  assert.equal(ctx.browseCount,0);
+  panels.at(-1).content.children[2].onclick();
+  assert.equal(ctx.browseCount,1);
+  assert.equal(spoken.length,count);
+  assert.equal(store.size,0);
+});
+test("continuous both completes both languages at the selected rate before moving",()=>{
+  const {run,spoken,voice,chinese,panels}=continuousContext();
+  run('current.paragraphs[2].orig="末";speechSettings.rate=1.25;listenParagraph("both",1,true)');
+  for (let i=0;i<4;i++) {
+    assert.equal(spoken.length,i+1);
+    assert.equal(spoken[i].rate,1.25);
+    assert.equal(spoken[i].voice,i%2?voice:chinese);
+    spoken[i].onend();
+  }
+  assert.deepEqual(spoken.map(p=>p.text),["原文","둘째 풀이","末","다음"]);
+  assert.equal(panels.length,1);
+});
+test("continuous stops before missing text or lost local voice without changing modes",()=>{
+  for(const mode of ["orig","both","ko"]) {
+    const {run,spoken,hints,engine}=continuousContext();
+    run('listenParagraph("'+mode+'",1,true)');
+    if(mode==="ko") engine.getVoices=()=>[{lang:"ko",localService:false}];
+    spoken[0].onend();
+    if(mode==="both") spoken[1].onend();
+    assert.equal(run("narration"),null);
+    assert.equal(spoken.length,mode==="both"?2:1);
+    assert.match(hints[0],/3문단/);
+  }
+});
+test("continuous pause at paragraph boundary waits for resume and stop invalidates late ends",()=>{
+  const {run,spoken,nodes}=continuousContext();
+  run('listenParagraph("ko",0,true);toggleNarration()');
+  spoken[0].onend();
+  assert.equal(spoken.length,1);
+  run("toggleNarration()");
+  assert.equal(spoken[1].text,"둘째 풀이");
+  assert.equal(nodes["audio-number"].textContent,"연속 2문단");
+  run("stopNarration()");
+  spoken[1].onend();
+  assert.equal(spoken.length,2);
+  assert.equal(nodes["audio-track"].hidden,true);
+});
+test("manual navigation preserves opt-in but subsequent independent play is single paragraph",()=>{
+  const {run,spoken}=continuousContext();
+  run('listenParagraph("ko",0,true);moveNarration(1)');
+  spoken[0].onend();
+  spoken[1].onend();
+  assert.equal(spoken[2].text,"다음");
+  spoken[2].onend();
+  run('listenParagraph("ko",0)');
+  spoken[3].onend();
+  assert.equal(spoken.length,4);
+  assert.equal(run("narration"),null);
+});
+test("no automatic advance on speech error, document hide or book change",()=>{
+  for (const event of ["error","hidden","change"]) {
+    const {run,ctx,spoken,panels}=continuousContext();
+    run('listenParagraph("ko",0,true)');
+    if (event==="hidden") ctx.document.visibilityState="hidden";
+    if (event==="change") run("current=data[0]");
+    if (event==="error") spoken[0].onerror();
+    spoken[0].onend();
+    assert.equal(spoken.length,1);
+    assert.equal(run("narration"),null);
+    assert.equal(panels.length,0);
+  }
 });
