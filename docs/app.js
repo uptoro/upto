@@ -1676,6 +1676,12 @@ function showOutline() {
   }
   const memos=el("button",{type:"button",className:"toc-orig",textContent:"메모 검색"});
   memos.onclick=showMemos;
+  if (!current.id.startsWith("my-") && current.id!=="sample-long") {
+    const book=current;
+    const related=el("button",{type:"button",className:"panel-button related-open",textContent:"관련 경전"});
+    related.onclick=()=>showRelated(book);
+    box.append(related);
+  }
   box.append(form,ink.bar,el("div",{className:"memo-line"},[ink.status,memos]),list);
   openPanel("경전 목차",box);
   $("panel").scrollTop=0;
