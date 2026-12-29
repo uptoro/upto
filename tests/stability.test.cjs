@@ -1368,3 +1368,67 @@ test("memo editor warns on discard and renders plain user input",()=>{
   assert.equal(run('memoList(data[0])[0].text'),input.value);
   assert.equal(run('leaveMemo()'),true);
 });
+
+function studyFixture(){
+  const env=markedLibrary();
+  env.run(`const anchors=inkAnchors(data[0]);
+    saveInk(data[0],anchors[1],"yellow");
+    saveMemo(data[0],anchors[1],undefined,"공부 기록\\n두 줄");
+    saveMemo(mine,inkAnchors(mine)[0],undefined,"개인 비공개");`);
+  return env;
+}
+test("study notebook combines annotations without writes or lost offsets",()=>{
+  const {run,store}=studyFixture(),before=[...store];
+  assert.equal(run("const entries=studyEntries(sutras);entries.length"),6);
+  assert.equal(run('entries.filter(e=>e.book.id==="heart"&&e.row.number===2).length'),3);
+  assert.equal(run('entries.find(e=>e.mark?.id==="shared").mark.anchor.offset'),1);
+  assert.deepEqual([...store],before);
+});
+test("study TXT only includes matching entries and separates primary text and personal writing",()=>{
+  const {run}=studyFixture();
+  const text=run('studyText(filterStudy(studyEntries(sutras),"heart","메모","두 줄"))');
+  assert.ok(text.startsWith("\uFEFF나의 학습노트 · 1건"));
+  assert.ok(text.includes("[개인 메모] 공부 기록\n두 줄"));
+  assert.ok(text.includes("[원문] "+data[0].paragraphs[1].orig));
+  assert.ok(text.includes("[한글 풀이] "+data[0].paragraphs[1].ko));
+  assert.doesNotMatch(text,/비공개|책갈피|형광펜/);
+});
+test("study filters match highlighted originals, names and colors, never exporting other notes",()=>{
+  const {run}=studyFixture();
+  assert.equal(run('const entries=studyEntries(sutras);filterStudy(entries,"","형광펜",data[0].paragraphs[1].orig).length'),1);
+  assert.equal(run('filterStudy(entries,"","책갈피","분홍").length'),1);
+  const text=run('studyText(filterStudy(entries,"my-book","책갈피","공부"))');
+  assert.match(text,/책갈피 이름\] 공부/);
+  assert.doesNotMatch(text,/비공개|공부 기록/);
+});
+test("detached notes retain their text without an incorrect scripture target",()=>{
+  const {run}=studyFixture();
+  run('mine.paragraphs=[]');
+  assert.equal(run('const result=filterStudy(studyEntries([mine]),"","메모","");result[0].row'),undefined);
+  assert.match(run('studyText(result)'),/연결된 문단 없음[\s\S]*비공개/);
+});
+test("notebook panel exports every filtered page only on request and handles empty searches",()=>{
+  const {ctx,run}=studyFixture();
+  ctx.document.createElement=()=>({children:[],dataset:{},value:"",append(...items){this.children.push(...items)},
+    replaceChildren(){this.children=[]},setAttribute(){}});
+  ctx.openPanel=(_,element)=>ctx.box=element;
+  ctx.downloadText=(name,text)=>ctx.file={name,text};
+  run(`store.set("bookmarks:heart",Array.from({length:31},(_,i)=>({...first,id:String(i),anchor:{block:2,offset:i},name:"항목"+i})));showStudy()`);
+  const [search,controls,summary,,list,more]=ctx.box.children;
+  const save=summary.children[1];
+  controls.children[0].value="heart";
+  controls.children[1].value="책갈피";
+  controls.children[1].onchange();
+  assert.equal(list.children.length,30);
+  assert.equal(ctx.file,undefined);
+  save.onclick();
+  assert.match(ctx.file.name,/31건.txt$/);
+  assert.match(ctx.file.text,/항목30/);
+  assert.doesNotMatch(ctx.file.text,/비공개|공부 기록/);
+  more.onclick();
+  assert.equal(list.children.length,31);
+  assert.equal(more.hidden,true);
+  search.value="없는 단어";
+  search.oninput();
+  assert.equal(save.disabled,true);
+});
