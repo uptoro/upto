@@ -1166,3 +1166,45 @@ test("all themes provide at least 4.5:1 contrast for body and secondary text on 
     }
   }
 });
+
+test("public paragraph links round-trip all built-ins independent of list order and view",()=>{
+  const {run}=appContext();
+  assert.ok(run(`data.every(s=>s.paragraphs.every((p,i)=>{
+    const url=passageURL(s,i+1);
+    if (url!=="https://uptoro.github.io/upto/#passage/"+s.id+"/"+(i+1)) return false;
+    const link=resolvePassage(new URL(url).hash.slice(1),[...data].reverse());
+    return link.id===s.id && link.row.number===i+1 && link.row.ko===passageOutline(s)[i].ko;
+  }))`));
+});
+test("private, malformed, stale and out-of-bounds links cannot open any paragraph",()=>{
+  const {run}=appContext();
+  assert.equal(run('const personal={id:"my-secret",paragraphs:[{ko:"private"}]};passageURL(personal,1)'),null);
+  for(const suffix of ["my-secret/1","heart/0","heart/-1","heart/1.5","heart/1/x","heart/99999999999999999","heart/11","unknown/1","%/3"]) {
+    assert.equal(run('resolvePassage('+JSON.stringify("passage/"+suffix)+',[...data,personal])'),null);
+  }
+});
+test("preview keeps last book and saved anchor until actual navigation",()=>{
+  const {run,store}=appContext();
+  run(`store.set("last","sample-long");store.set(POSITION_PREFIX+"heart",{offset:77});
+    previewAnchor={block:4,offset:0};writePosition({id:"heart",anchor:previewAnchor,offset:23})`);
+  assert.equal(run('store.get(POSITION_PREFIX+"heart").offset'),77);
+  assert.equal(JSON.parse(store.get("last")),"sample-long");
+  run('writePosition({id:"heart",anchor:{block:5,offset:0},offset:55})');
+  assert.equal(run('store.get(POSITION_PREFIX+"heart").offset'),55);
+  assert.equal(JSON.parse(store.get("last")),"heart");
+});
+test("share panel requires user action, supports manual copy and never sends text",async()=>{
+  const {ctx,run}=appContext();
+  let box,sent,selected=false;
+  ctx.navigator={share:async payload=>{sent=payload}};
+  ctx.openPanel=(_,content)=>{box=content};
+  ctx.document.createElement=()=>({children:[],append(...items){this.children.push(...items)},setAttribute(){},focus(){},select(){selected=true}});
+  run("current=data[0];showPassageShare(passageOutline(current)[2])");
+  assert.equal(sent,undefined);
+  const button=label=>box.children.find(c=>c.textContent===label);
+  await button("링크 복사").onclick();
+  assert.ok(selected);
+  await button("기기에서 공유").onclick();
+  assert.equal(sent.url,"https://uptoro.github.io/upto/#passage/heart/3");
+  assert.deepEqual(Object.keys(sent).sort(),["title","url"]);
+});

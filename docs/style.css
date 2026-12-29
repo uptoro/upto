@@ -362,3 +362,9 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .preset-picker small { color:var(--muted); line-height:1.5; }
 [data-preset="study"] .text p.orig { color:var(--fg); font-size:1.12em; line-height:calc(var(--leading) + .1); letter-spacing:calc(var(--letter-spacing) + .04em); }
 [data-preset="large"] .text p.orig { font-size:1em; }
+
+.toc-share { min-height:44px; background:var(--accent-soft); }
+.passage-share { overflow-wrap:anywhere; line-height:1.55; }
+.passage-share > p { font-size:14px; margin:8px 0 12px; }
+.passage-share .panel-button { text-align:center; font-weight:650; }
+.passage-share .panel-button:first-of-type { background:var(--accent); color:var(--bg); }

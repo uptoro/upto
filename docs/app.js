@@ -316,8 +316,15 @@ function capturePosition() {
   return { id: current.id, mode, offset, anchor: readAnchor(mode, offset),
     progress: progressValue(), layout: layoutKey() };
 }
+// Opening a shared paragraph alone must not replace a saved reading position.
+let previewAnchor=null;
 function writePosition(position) {
+  if (previewAnchor && position?.anchor===previewAnchor) return;
   if (!position) return;
+  if (previewAnchor) {
+    previewAnchor=null;
+    rememberOpened(position.id);
+  }
   try {
     store.set(POSITION_PREFIX + position.id, position);
     // Keep the old vertical key for backward compatibility.
@@ -518,6 +525,7 @@ function showList() {
   layoutFrame = null;
   readingPosition = null;
   current = null;
+  previewAnchor=null;
   progressDragging = false;
   $("reader-back").hidden = true;
   $("reader-dock").hidden = true;
@@ -969,7 +977,12 @@ function itemButton(s, cls = "") {
   return row;
 }
 
-function openSutra(id) {
+function rememberOpened(id) {
+  // A full/blocked localStorage must not prevent opening the text.
+  try { store.set("last", id); rememberRecent(id); }
+  catch (error) { console.warn("최근 읽기 저장 실패:", error); }
+}
+function openSutra(id,sharedRow=null) {
   stopNarration();
   const s = sutras.find((x) => x.id === id);
   if (!s) return;
@@ -977,14 +990,13 @@ function openSutra(id) {
   if (layoutFrame !== null) cancelAnimationFrame(layoutFrame);
   layoutFrame = null;
   readingPosition = null;
+  previewAnchor=null;
   current = s;
   progressDragging = false;
   $("reader-back").hidden = false;
   $("reader-dock").hidden = false;
   document.body.classList.add("reading-open");
-  // A full/blocked localStorage must not prevent opening the text.
-  try { store.set("last", id); rememberRecent(id); }
-  catch (error) { console.warn("최근 읽기 저장 실패:", error); }
+  if (!sharedRow) rememberOpened(id);
   history.replaceState(null, "", "#" + id);
   $("title").textContent = s.title;
   $("back").hidden = false;
@@ -1004,7 +1016,7 @@ function openSutra(id) {
   const saved = store.get(POSITION_PREFIX + id, null);
   const legacy = { id, mode: "scroll", offset: store.get("scroll:" + id, 0) };
   // Measure legacy offsets in the original stacked layout before switching views.
-  if (!saved && legacy.offset > 0) {
+  if (!sharedRow && !saved && legacy.offset > 0) {
     $("app").classList.remove("page-mode");
     $("page-controls").hidden = true;
     window.scrollTo(0, legacy.offset);
@@ -1012,7 +1024,15 @@ function openSutra(id) {
   }
   applyTextView(store.get("textView","both"));
   applyReadingMode();
-  restorePosition(saved || legacy);
+  if (sharedRow) {
+    const block=textView==="orig" && s.paragraphs[sharedRow.number-1].orig?.trim()
+      ? sharedRow.orig : sharedRow.ko;
+    revealBlock(block);
+    previewAnchor={block,offset:0};
+    restorePosition({id,mode:"anchor",anchor:previewAnchor});
+    markParagraph(block);
+    toast("공유 구절 · "+sharedRow.number+"문단");
+  } else restorePosition(saved || legacy);
 }
 
 
@@ -1032,6 +1052,71 @@ function outlineIndex(rows,block) {
   const next=rows.findIndex(row=>row.ko>block);
   return next<0 ? rows.length-1 : Math.max(0,next-1);
 }
+function passageURL(book,number) {
+  if (!book || book.id.startsWith("my-") || !Number.isSafeInteger(number) ||
+      number<1 || number>book.paragraphs.length) return null;
+  return "https://uptoro.github.io/upto/#passage/"+encodeURIComponent(book.id)+"/"+number;
+}
+function resolvePassage(hash,books) {
+  const match=/^passage\/([^/]+)\/([1-9]\d*)$/.exec(hash);
+  if (!match) return null;
+  const book=books.find(s=>encodeURIComponent(s.id)===match[1]);
+  const number=Number(match[2]);
+  if (!passageURL(book,number)) return null;
+  return {id:book.id,row:passageOutline(book)[number-1]};
+}
+function openPassage(hash) {
+  const link=resolvePassage(hash,sutras);
+  if (!link) {
+    if (!current) showList();
+    toast("구절을 찾지 못했습니다. 경전 목록과 링크를 확인해 주세요.");
+    return;
+  }
+  if ($("panel").open) $("panel").close();
+  openSutra(link.id,link.row);
+}
+function showPassageShare(row) {
+  const url=passageURL(current,row.number);
+  if (!url) return;
+  const title=current.title+" · "+row.number+"문단";
+  const address=el("input",{className:"panel-search",type:"text",value:url,readOnly:true,"aria-label":"구절 링크"});
+  address.onclick=()=>address.select();
+  const status=el("p",{className:"panel-hint",role:"status",textContent:"링크에는 경전 ID와 문단 번호만 담깁니다."});
+  const button=textContent=>el("button",{type:"button",className:"panel-button",textContent});
+  const copy=button("링크 복사");
+  copy.onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(url);
+      status.textContent="구절 링크를 복사했습니다.";
+    } catch {
+      address.focus();
+      address.select();
+      status.textContent="선택된 링크를 길게 눌러 직접 복사해 주세요.";
+    }
+  };
+  const box=el("div",{className:"passage-share"},[el("strong",{textContent:title}),
+    el("p",{textContent:row.preview}),address,copy]);
+  if (typeof navigator.share==="function") {
+    const share=button("기기에서 공유");
+    share.onclick=async()=>{
+      try { await navigator.share({title,url}); }
+      catch(error) { if(error.name!=="AbortError") status.textContent="공유할 수 없습니다. 링크 복사를 이용해 주세요."; }
+    };
+    box.append(share);
+  }
+  const back=button("목차로 돌아가기");
+  back.onclick=showOutline;
+  box.append(status,back);
+  openPanel("구절 공유",box);
+  copy.focus();
+}
+function markParagraph(block) {
+  const target=positionBlocks()[block];
+  if(target) {
+    target.classList.add("toc-target");
+    setTimeout(()=>target.classList.remove("toc-target"),1800);
+  }
+}
 function showOutline() {
   if(!current?.paragraphs.length) return;
   flushPosition();
@@ -1049,11 +1134,7 @@ function showOutline() {
   const move=block=>{
     globalThis.CSS?.highlights?.delete("passage");
     jumpToAnchor({block,offset:0});
-    const target=positionBlocks()[block];
-    if(target) {
-      target.classList.add("toc-target");
-      setTimeout(()=>target.classList.remove("toc-target"),1800);
-    }
+    markParagraph(block);
   };
   form.onsubmit=e=>{
     e.preventDefault();
@@ -1078,6 +1159,12 @@ function showOutline() {
       const orig=el("button",{type:"button",className:"toc-orig",textContent:"원문","aria-label":row.number+"문단 한문 원문"});
       orig.onclick=()=>move(row.orig);
       line.append(orig);
+    }
+    if (!current.id.startsWith("my-")) {
+      const share=el("button",{type:"button",className:"toc-orig toc-share",textContent:"공유",
+        "aria-label":row.number+"문단 공유"});
+      share.onclick=()=>showPassageShare(row);
+      line.append(share);
     }
     list.append(line);
   }
@@ -1981,7 +2068,14 @@ applySettings();
 loadBuiltinSutras().then(({ list, offline }) => {
   sutras = list.concat(store.get("mySutras", []));
   const hash = location.hash.slice(1);
-  hash && sutras.some((s) => s.id === hash) ? openSutra(hash) : showList();
+  if (hash.startsWith("passage/")) {
+    openPassage(hash);
+  } else if (hash && sutras.some(s=>s.id===hash)) openSutra(hash);
+  else showList();
+  window.addEventListener("hashchange",()=>{
+    const next=location.hash.slice(1);
+    if (next.startsWith("passage/")) openPassage(next);
+  });
   if (offline) toast("저장된 경전 목록을 표시합니다. 최신 여부는 확인하지 못했습니다.");
 }).catch(error=>{console.warn(error);sutras=store.get("mySutras",[]);showList();toast("기본 경전을 불러오지 못했습니다. 새로고침해 주세요.");});
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).catch(console.warn);
