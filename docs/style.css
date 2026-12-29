@@ -106,7 +106,7 @@ body.reading-open #app-version { display:none; }
 .panel-button small { display:block; color:var(--muted); margin-top:3px; font-size:12px; }
 .bookmark-row { display:flex; gap:8px; align-items:center; }
 .bookmark-row button:first-child { flex:1; }
-.bookmark-row button:last-child { flex:none; width:48px; color:var(--danger); text-align:center; }
+.bookmark-row button:last-child { flex:none; width:54px; color:var(--accent); text-align:center; }
 .panel-search { width:100%; min-height:46px; font-size:16px; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; margin-bottom:8px; }
 .panel-hint { font-size:13px; color:var(--muted); line-height:1.55; margin:10px 0; }
 #toast { position:fixed; z-index:25; left:50%; bottom:calc(var(--dock-height) + 12px); transform:translateX(-50%); max-width:90%; color:var(--bg); background:var(--fg); border-radius:16px; padding:10px 15px; font-size:14px; text-align:center; }
@@ -386,3 +386,14 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .ink-tools button[aria-pressed="true"] { outline:2px solid var(--accent); font-weight:750; }
 .ink-tools button:focus-visible { outline:3px dashed var(--fg); }
 .ink-status { margin:8px 0; font-size:13px; color:var(--fg); line-height:1.45; }
+
+.home-intro .action-button { flex:none; font-size:13px; }
+.mark-controls { display:grid; grid-template-columns:minmax(0,1fr) minmax(0, .76fr); gap:7px; }
+.mark-controls select { min-width:0; min-height:44px; padding:6px; border-radius:14px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font-size:16px; }
+.bookmark-row button { margin:3px 0; min-width:0; }
+.bookmark-row button[data-ink] { background:var(--ink); }
+.bookmark-row small { color:var(--fg); }
+.bookmark-row span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; margin-top:4px; }
+.mark-edit { overflow-wrap:anywhere; }
+.mark-colors { grid-template-columns:repeat(4,minmax(0,1fr)); margin-top:6px; }
+.mark-delete { display:block; margin:12px auto 0; min-height:44px; background:none; color:var(--danger); border:none; }

@@ -1257,3 +1257,57 @@ test("personal highlights stay separate and failed writes leave earlier colors i
   assert.throws(()=>run('saveInk(book,key,"pink")'));
   assert.equal(run("inkMap(book).get(key)"),"mint");
 });
+
+function markedLibrary(){
+  const env=backupEnv();
+  env.run(`
+    const first={id:"shared",date:2,anchor:{block:2,offset:1},snippet:"둘째 구절"};
+    const other={...first,date:3,name:"공부",color:"pink",snippet:"개인 구절"};
+    const mine={...data[0],title:"개인 경전",id:"my-book"};
+    sutras.push(mine);
+    store.set("mySutras",[mine]);
+    store.set("bookmarks:heart",[first,{id:"early",date:1,anchor:{block:0,offset:0},snippet:"첫 구절"}]);
+    store.set("bookmarks:my-book",[other]);
+  `);
+  return env;
+}
+test("legacy and personal bookmarks filter by book, title, snippet, name or color without writes",()=>{
+  const {run,store}=markedLibrary(),before=[...store];
+  assert.equal(run('bookmarkEntries(sutras).length'),3);
+  assert.equal(run('bookmarkEntries(sutras,"heart").length'),2);
+  for(const query of ["분홍","공부","개인 경전","개인 구절"])
+    assert.equal(run('bookmarkEntries(sutras,"","'+query+'")[0].book.id'),"my-book");
+  assert.equal(run('bookmarkEntries(sutras,"","반야심경").length'),2);
+  assert.deepEqual([...store],before);
+});
+test("bookmark ordering and navigation use the selected book and exact anchor",()=>{
+  const {run}=markedLibrary();
+  assert.equal(run('bookmarkEntries(sutras)[0].mark.date'),3);
+  assert.equal(run('bookmarkEntries(sutras,"","","oldest")[0].mark.date'),1);
+  assert.equal(run('bookmarkEntries(sutras,"heart","","position")[0].mark.id'),"early");
+  assert.equal(run('bookmarkEntries(sutras,"","","name")[0].mark.name'),"공부");
+  run('let target;openSutra=id=>current=sutras.find(s=>s.id===id);globalThis.jumpToAnchor=a=>target=a;openBookmark(bookmarkEntries(sutras)[0])');
+  assert.equal(run('current.id'),"my-book");
+  assert.equal(run('target.block===2 && target.offset===1'),true);
+});
+test("bookmark edit is scoped, retains old fields and refuses stale writes",()=>{
+  const {run,store}=markedLibrary(),personal=store.get("bookmarks:my-book");
+  run('updateBookmark(data[0],first,{name:"  복습  ",color:"mint"})');
+  assert.equal(run('bookmarks("heart")[0].name'),"복습");
+  assert.equal(run('bookmarks("heart")[0].anchor.offset'),1);
+  assert.throws(()=>run('updateBookmark(data[0],first,null)'));
+  run('updateBookmark(data[0],bookmarks("heart")[0],null)');
+  assert.equal(run('bookmarks("heart")[0].id'),"early");
+  assert.equal(store.get("bookmarks:my-book"),personal);
+});
+test("bookmark metadata round trips in v2 and local edits win conflicts",()=>{
+  const a=markedLibrary(),b=backupEnv();
+  a.run('updateBookmark(data[0],first,{name:"복습",color:"mint"})');
+  b.ctx.file=JSON.parse(a.run("JSON.stringify(fullBackup())"));
+  b.run("applyBackup(restorePlan(file))");
+  assert.equal(b.run('bookmarks("heart")[0].name'),"복습");
+  assert.equal(b.run('bookmarks("heart")[0].color'),"mint");
+  b.run('updateBookmark(data[0],bookmarks("heart")[0],{name:"기기",color:"yellow"});applyBackup(restorePlan(file))');
+  assert.equal(b.run('bookmarks("heart")[0].name'),"기기");
+  assert.throws(()=>b.run('file.books.find(s=>s.id==="heart").bookmarks[0].color="bad";restorePlan(file)'));
+});
