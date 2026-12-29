@@ -1004,10 +1004,12 @@ function openSutra(id,sharedRow=null) {
   $("font-tools").hidden = false;
   updateChrome();
   const box = el("article", { className: "text" });
-  s.paragraphs.forEach((p) => {
+  const anchors=inkAnchors(s), colors=inkMap(s);
+  s.paragraphs.forEach((p,i) => {
     const pair=el("div",{className:p.orig ? "text-pair" : "text-single"});
     pair.append(el("p", { textContent: p.ko }));
     if (p.orig) pair.append(el("p", { className: "orig", textContent: p.orig }));
+    for(const node of pair.children) paintInk(node,colors.get(anchors[i]));
     box.append(pair);
   });
   box.append(el("div",{className:"missing-original",hidden:true}));
@@ -1117,12 +1119,86 @@ function markParagraph(block) {
     setTimeout(()=>target.classList.remove("toc-target"),1800);
   }
 }
+const INK={yellow:"노랑",mint:"민트",pink:"분홍"};
+// Identify text independently of layout, block numbers and insertion of unrelated paragraphs.
+function inkAnchors(book) {
+  const seen=new Map();
+  return book.paragraphs.map(p=>{
+    const text=JSON.stringify([p.ko,p.orig||""]);
+    let hash=2166136261;
+    for(let i=0;i<text.length;i++) hash=Math.imul(hash^text.charCodeAt(i),16777619);
+    const key=text.length+"-"+(hash>>>0);
+    const n=seen.get(key)||0;
+    seen.set(key,n+1);
+    return key+"-"+n;
+  });
+}
+function validInk(item) {
+  return typeof item?.anchor==="string" && /^\d+-\d+-\d+$/.test(item.anchor) &&
+    typeof item.color==="string" && Object.hasOwn(INK,item.color);
+}
+function inkMap(book) {
+  const items=store.get("highlights:"+book.id,[]);
+  return new Map(Array.isArray(items)?items.filter(validInk).map(m=>[m.anchor,m.color]):[]);
+}
+function saveInk(book,anchor,color) {
+  const key="highlights:"+book.id;
+  const items=backupRead(key,[]);
+  if (!Array.isArray(items) || !items.every(validInk) || (color && !validInk({anchor,color})))
+    throw Error("Invalid highlight");
+  const next=items.filter(m=>m.anchor!==anchor);
+  if (color) next.push({anchor,color});
+  store.set(key,next);
+}
+function paintInk(node,color) {
+  if (color) node.dataset.ink=color;
+  else delete node.dataset.ink;
+}
+function inkTools(book) {
+  const anchors=inkAnchors(book), colors=inkMap(book);
+  const bar=el("div",{className:"ink-tools",role:"group","aria-label":"문단 형광펜"});
+  const status=el("div",{className:"ink-status",role:"status",textContent:"형광펜 · 색을 고른 다음 문단을 누르세요."});
+  let mode="move";
+  for(const [key,label] of Object.entries({move:"읽기",...INK,erase:"지우기"})) {
+    const btn=el("button",{type:"button",textContent:label,"aria-pressed":String(mode===key)});
+    if (INK[key]) paintInk(btn,key);
+    btn.onclick=()=>{
+      mode=key;
+      for(const b of bar.children) b.setAttribute("aria-pressed",String(b===btn));
+      status.textContent=key==="move"?"문단을 누르면 본문으로 이동합니다.":
+        key==="erase"?"표시를 지울 문단을 누르세요.":label+" 형광펜 · 표시할 문단을 누르세요.";
+    };
+    bar.append(btn);
+  }
+  function bind(row,main,move) {
+    const anchor=anchors[row.number-1], label=main.firstChild;
+    const name=label.textContent;
+    const update=color=>{
+      paintInk(main,color);
+      label.textContent=name+(color?" · "+INK[color]:"");
+    };
+    update(colors.get(anchor));
+    main.onclick=()=>{
+      if(mode==="move") return move();
+      const color=INK[mode]?mode:null;
+      try {saveInk(book,anchor,color);}
+      catch {status.textContent="저장하지 못했습니다. 기기 저장 공간을 확인해 주세요.";return;}
+      update(color);
+      const blocks=positionBlocks();
+      paintInk(blocks[row.ko],color);
+      if(row.orig!==null) paintInk(blocks[row.orig],color);
+      status.textContent=row.number+"문단 · "+(color?INK[color]+" 표시됨":"표시 없음");
+    };
+  }
+  return {bar,status,bind};
+}
 function showOutline() {
   if(!current?.paragraphs.length) return;
   flushPosition();
   const rows=passageOutline(current);
   const index=outlineIndex(rows,readingPosition?.anchor?.block ?? 0);
   const box=el("div",{className:"toc"});
+  const ink=inkTools(current);
   if(current.subtitle) box.append(el("p",{className:"toc-meta",textContent:current.subtitle}));
   const input=el("input",{type:"number",inputMode:"numeric",min:"1",max:String(rows.length),
     required:true,placeholder:String(index+1),"aria-label":"이동할 문단 번호"});
@@ -1148,7 +1224,7 @@ function showOutline() {
       el("small",{textContent:label}),
       el("span",{textContent:row.preview})
     ]);
-    main.onclick=()=>move(textView==="orig" ? row.orig ?? row.ko : row.ko);
+    ink.bind(row,main,()=>move(textView==="orig" ? row.orig ?? row.ko : row.ko));
     const line=el("div",{className:"toc-line"},[main]);
     if(row.number===index+1) {
       main.setAttribute("aria-current","location");
@@ -1168,7 +1244,7 @@ function showOutline() {
     }
     list.append(line);
   }
-  box.append(form,list);
+  box.append(form,ink.bar,ink.status,list);
   openPanel("경전 목차",box);
   $("panel").scrollTop=0;
   list.scrollTop=active.offsetTop-(list.clientHeight-active.offsetHeight)/2;
@@ -1636,7 +1712,7 @@ function fullBackup() {
   const ids=new Set([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>s.id));
   // Include progress for built-ins even when their catalog is temporarily offline.
   for(let i=0;i<localStorage.length;i++) {
-    const id=localStorage.key(i)?.match(/^(?:readingPosition|scroll|bookmarks|audioPosition):(.+)$/)?.[1];
+    const id=localStorage.key(i)?.match(/^(?:readingPosition|scroll|bookmarks|highlights|audioPosition):(.+)$/)?.[1];
     if(id && !id.startsWith("my-")) ids.add(id);
   }
   const books=[];
@@ -1644,8 +1720,9 @@ function fullBackup() {
     const position=read(POSITION_PREFIX+id), scroll=read("scroll:"+id);
     const bookmarks=read("bookmarks:"+id,[]);
     const audio=unsavedAudio.get(AUDIO_PREFIX+id) || read(AUDIO_PREFIX+id);
-    if(position || scroll!=null || bookmarks.length || audio)
-      books.push({id,position,scroll,bookmarks,audio});
+    const highlights=read("highlights:"+id,[]);
+    if(position || scroll!=null || bookmarks.length || audio || highlights.length)
+      books.push({id,position,scroll,bookmarks,audio,highlights});
   }
   return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),personal,folders,
     favorites:read("favorites",[]),recent:read("recentSutras",[]),last:read("last",null),settings,books};
@@ -1667,7 +1744,7 @@ function restorePlan(data) {
     if(raw!==before.get(key)) changes.push({key,raw});
   }
   const folders=read("myFolders",[]), personal=read("mySutras",[]);
-  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,settings:0,recent:0,last:0,skipped:0};
+  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,highlights:0,settings:0,recent:0,last:0,skipped:0};
   const known=new Map([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>[s.id,s]));
   const seen=new Set(), blocked=new Set();
   for(const f of data.folders) {
@@ -1759,6 +1836,27 @@ function restorePlan(data) {
       }
       else {put(key,audio);counts.audio++;}
     }
+    if(row.highlights!==undefined) {
+      checkBackup(Array.isArray(row.highlights));
+      const key="highlights:"+id, items=read(key,[]);
+      checkBackup(Array.isArray(items) && items.every(validInk));
+      const anchors=new Set(inkAnchors(book));
+      const saved=new Map(items.map(m=>[m.anchor,m.color]));
+      const initial=items.length;
+      for(const item of row.highlights) {
+        checkBackup(validInk(item));
+        const {anchor,color}=item;
+        if (!anchors.has(anchor)) {counts.skipped++;continue;}
+        if (saved.has(anchor)) {
+          if (saved.get(anchor)!==color) counts.skipped++;
+          continue;
+        }
+        items.push({anchor,color});
+        saved.set(anchor,color);
+        counts.highlights++;
+      }
+      if (items.length!==initial) put(key,items);
+    }
     const key="bookmarks:"+id, list=read(key,[]), initial=list.length;
     for(const mark of row.bookmarks) {
       checkBackup(typeof mark?.id==="string" && typeof mark.snippet==="string" && Number.isFinite(mark.date));
@@ -1806,10 +1904,10 @@ async function restoreBackup(file) {
     const hint=textContent=>el("p",{className:"panel-hint",textContent});
     summary.append(hint(data.version===1?"이전 형식의 파일에는 개인 경전과 폴더만 들어 있습니다.":"전체 백업 v2에서 새로 추가할 항목입니다."));
     for(const [label,count] of [["개인 경전",c.personal],["폴더",c.folders],["즐겨찾기",c.favorites],
-      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["설정",c.settings]]) {
+      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["형광펜",c.highlights],["설정",c.settings]]) {
       summary.append(el("div",{className:"backup-line"},[label,el("strong",{textContent:String(count)})]));
     }
-    summary.append(hint("같은 경전의 진도와 설정은 이 기기 값을 유지합니다. 즐겨찾기와 책갈피는 합칩니다. 충돌 또는 호환되지 않는 항목 "+c.skipped+"건은 제외합니다."));
+    summary.append(hint("같은 경전의 진도와 설정은 이 기기 값을 유지합니다. 즐겨찾기·책갈피·형광펜은 합치고 같은 문단은 기기 색을 유지합니다. 충돌 또는 호환되지 않는 항목 "+c.skipped+"건은 제외합니다."));
     const apply=el("button",{type:"button",className:"panel-button",disabled:!plan.changes.length,
       textContent:plan.changes.length?"기존 서재에 병합 복원":"새로 추가할 자료가 없습니다"});
     apply.onclick=()=>{
@@ -2002,7 +2100,7 @@ function showSettings() {
     const file=el("input",{type:"file",accept:".json,application/json",hidden:true});
     file.onchange=async()=>{if(file.files[0]) await restoreBackup(file.files[0]);file.value="";};
     restoreBtn.onclick=()=>file.click();
-    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 개인 경전이 포함된 파일은 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
+    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 형광펜, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 개인 경전이 포함된 파일은 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
   }
   openPanel("읽기 설정",content);
 }

@@ -368,3 +368,21 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .passage-share > p { font-size:14px; margin:8px 0 12px; }
 .passage-share .panel-button { text-align:center; font-weight:650; }
 .passage-share .panel-button:first-of-type { background:var(--accent); color:var(--bg); }
+
+/* Paragraph ink changes paint only, keeping text nodes and pagination intact. */
+[data-ink="yellow"] { --ink:#ffecaa; }
+[data-ink="mint"] { --ink:#c8eedb; }
+[data-ink="pink"] { --ink:#ffdae2; }
+[data-theme="dark"] [data-ink="yellow"] { --ink:#584720; }
+[data-theme="dark"] [data-ink="mint"] { --ink:#214c40; }
+[data-theme="dark"] [data-ink="pink"] { --ink:#603745; }
+.text p[data-ink]:not(.spoken-block):not(.toc-target),.toc-main[data-ink],.ink-tools button[data-ink] {
+  background:var(--ink); color:var(--fg); border-radius:9px;
+  -webkit-box-decoration-break:clone; box-decoration-break:clone;
+}
+.toc-main[data-ink] small { color:var(--fg); }
+.ink-tools { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; }
+.ink-tools button { min-height:44px; padding:2px; border-radius:9px; border:1px solid var(--line); font-size:13px; background:var(--bg); color:var(--fg); }
+.ink-tools button[aria-pressed="true"] { outline:2px solid var(--accent); font-weight:750; }
+.ink-tools button:focus-visible { outline:3px dashed var(--fg); }
+.ink-status { margin:8px 0; font-size:13px; color:var(--fg); line-height:1.45; }
