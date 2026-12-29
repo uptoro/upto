@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="경전읽기">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=70">
+<link rel="stylesheet" href="style.css?v=71">
 <title>경전 읽기</title>
 </head>
 <body>
@@ -32,7 +32,13 @@
 </div>
 <main id="app"></main>
 <footer id="reader-dock" hidden>
-  <div class="progress-row">
+  <div id="audio-track" role="group" aria-label="문단 재생 제어" hidden>
+    <button type="button" id="audio-prev" aria-label="이전 문단 재생">‹ 이전</button>
+    <output id="audio-number" aria-live="polite"></output>
+    <button type="button" id="audio-toggle">Ⅱ 일시정지</button>
+    <button type="button" id="audio-next" aria-label="다음 문단 재생">다음 ›</button>
+  </div>
+  <div id="reading-track" class="progress-row">
     <button id="page-prev" type="button" aria-label="이전 페이지">‹</button>
     <input id="reader-progress" type="range" min="0" max="1000" step="1" value="0" aria-label="읽기 위치">
     <output id="progress-label">0%</output>
@@ -54,7 +60,7 @@
   <div id="panel-body"></div>
 </dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
-<div id="app-version" aria-label="앱 버전">v70</div>
-<script src="app.js?v=70"></script>
+<div id="app-version" aria-label="앱 버전">v71</div>
+<script src="app.js?v=71"></script>
 </body>
 </html>

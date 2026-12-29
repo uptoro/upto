@@ -975,7 +975,68 @@ function showOutline() {
 }
 
 let narration = null;
+function renderTransport() {
+  const session = narration;
+  $("reading-track").hidden = !!session;
+  $("audio-track").hidden = !session;
+  if (!session) return;
+  const {index,paused} = session;
+  $("audio-number").textContent = (index+1)+"문단";
+  $("audio-prev").disabled = index === 0;
+  $("audio-next").disabled = index === current.paragraphs.length-1;
+  $("audio-toggle").textContent = paused ? "▶ 계속" : "Ⅱ 일시정지";
+}
+function toggleNarration() {
+  const session = narration;
+  if (!session) return;
+  const {engine,part} = session;
+  if (session.paused) {
+    session.paused = false;
+    renderTransport();
+    try {
+      if (engine.paused || part) engine.resume();
+      if (session !== narration || part !== session.part) return;
+      if (!part) session.next();
+      else session.timer = setTimeout(session.fail,90000);
+    } catch { session.fail(); }
+    return;
+  }
+  session.paused = true;
+  clearTimeout(session.timer);
+  renderTransport();
+  try {
+    if (engine.pause && engine.resume) {
+      engine.pause();
+      if (engine.paused || session !== narration || session.part !== part) return;
+    }
+  } catch { /* Some browsers expose pause but cannot suspend a voice. */ }
+  if (session !== narration || !part || session.part !== part) return;
+  // Invalidate callbacks before cancel. Resume this chunk, not the whole paragraph.
+  session.part = null;
+  session.retry = part;
+  try { engine.cancel(); } catch { return session.fail(); }
+  toast("이 기기에서는 계속을 누르면 방금 듣던 구간부터 다시 읽습니다.");
+}
+function moveNarration(delta) {
+  if (!narration || !current) return;
+  const {index,mode} = narration;
+  const target = index + delta;
+  const paragraph = current.paragraphs[target];
+  if (!paragraph) return;
+  const {reason} = speechOptions(paragraph).options.find(o=>o.id===mode);
+  if (reason) return toast((target+1)+"문단 · "+reason);
+  const row = passageOutline(current)[target];
+  const control = document.activeElement;
+  stopNarration();
+  restorePosition({id:current.id,mode:"anchor",offset:0,
+    anchor:{block:mode==="ko" ? row.ko : row.orig,offset:0}});
+  listenParagraph(mode,target);
+  if (narration && (control === $("audio-prev") || control === $("audio-next"))) {
+    (control.disabled ? $("audio-toggle") : control).focus({preventScroll:true});
+  }
+}
 function speechButton(active, number) {
+  renderTransport();
   const button = $("listen");
   button.setAttribute("data-playing", String(active));
   button.firstElementChild.textContent = active ? "■" : "▶";
@@ -987,9 +1048,14 @@ function stopNarration(cancel = true) {
   if (!session) return;
   narration = null; // cancel can synchronously dispatch an error or end event.
   clearTimeout(session.timer);
+  const returnFocus = $("audio-track").contains?.(document.activeElement);
   speechButton(false);
-  if (cancel) {
-    try { session.engine.cancel(); } catch { /* Already unavailable. */ }
+  if (returnFocus) $("listen").focus({preventScroll:true});
+  if (cancel || session.paused) {
+    try {
+      if (cancel) session.engine.cancel();
+      if (session.engine.paused) session.engine.resume();
+    } catch { /* Already unavailable. */ }
   }
 }
 const speechModes = [
@@ -1077,8 +1143,8 @@ function listenParagraph(mode="ko",index) {
   const {queue,reason} = options.find(o => o.id === mode);
   if (reason) return speechHint(reason);
 
-  const session = narration = {engine};
-  const fail = () => {
+  const session = narration = {engine,index,mode,paused:false,next:speakNext};
+  const fail = session.fail = () => {
     if (session !== narration) return;
     stopNarration();
     toast("음성을 재생하지 못했습니다. 기기 음성을 확인해 주세요.");
@@ -1087,12 +1153,19 @@ function listenParagraph(mode="ko",index) {
   let rest = "", voice;
   function speakNext() {
     if (session !== narration) return;
+    if (session.paused) return;
+    const retryLength = session.retry?.text.length;
+    if (session.retry) {
+      rest = session.retry.text + rest;
+      voice = session.retry.voice;
+      session.retry = null;
+    }
     if (!rest) {
       if (!queue.length) return stopNarration(false);
       ({text:rest,voice} = queue.shift());
     }
-    let end = Math.min(rest.length, 140);
-    if (end < rest.length) {
+    let end = retryLength || Math.min(rest.length, 140);
+    if (!retryLength && end < rest.length) {
       const boundary = rest.slice(0,end).search(/\s+\S*$/u);
       if (boundary > 65) end = boundary + 1;
       else if (/[\uD800-\uDBFF]/.test(rest[end-1])) end--;
@@ -1107,6 +1180,7 @@ function listenParagraph(mode="ko",index) {
         if (session !== narration || session.part !== part) return;
         clearTimeout(session.timer);
         session.part = null;
+        if (!rest && !queue.length) return stopNarration(false);
         speakNext();
       };
       session.timer = setTimeout(fail, 90000);
@@ -1119,6 +1193,9 @@ function listenParagraph(mode="ko",index) {
 
 let swipeStart = null;
 $("listen").onclick = chooseSpeech;
+$("audio-toggle").onclick = toggleNarration;
+$("audio-prev").onclick = () => moveNarration(-1);
+$("audio-next").onclick = () => moveNarration(1);
 window.addEventListener("pagehide", () => stopNarration());
 document.addEventListener("touchstart", (event) => {
   if (!current || !$("app").contains(event.target) || event.touches.length !== 1) {
@@ -1143,6 +1220,7 @@ document.addEventListener("touchend", (event) => {
 
   if ($("app").classList.contains("page-mode")) {
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dy) < 90 && !window.getSelection()?.toString()) {
+      stopNarration();
       const target = pageStep(startLeft, dx < 0 ? 1 : -1);
       $("app").scrollTo({ left: target, behavior: readerScrollBehavior() });
     }
@@ -1177,7 +1255,7 @@ if ("ResizeObserver" in window) {
 window.addEventListener("pagehide", flushPosition);
 window.addEventListener("pageshow", scheduleLayoutRestore);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") flushPosition();
+  if (document.visibilityState === "hidden") { stopNarration(); flushPosition(); }
   else scheduleLayoutRestore();
 });
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
@@ -1237,6 +1315,7 @@ $("theme").onclick = () => {
 };
 
 function openPanel(title, content) {
+  stopNarration();
   const panel=$("panel");
   $("panel-title").textContent=title;
   $("panel-body").replaceChildren(content);

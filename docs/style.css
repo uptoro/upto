@@ -275,3 +275,20 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .speech-options .panel-button:disabled { color:var(--muted); border-style:dashed; cursor:default; }
 .speech-options .panel-button:enabled { background:var(--accent-soft); color:var(--accent); }
 .speech-options .panel-button:last-child { text-align:center; background:transparent; }
+
+/* Use the existing progress row's space while listening. */
+#audio-track {
+  display:flex; flex:1; align-items:center; justify-content:center;
+  gap:4px; min-width:0; max-width:800px; margin:auto;
+}
+#audio-track button {
+  min-height:44px; min-width:44px; padding:4px 6px; border:0; border-radius:15px;
+  font-size:13px; font-weight:650; color:var(--accent); background:var(--accent-soft);
+}
+#audio-track button:disabled { opacity:.48; }
+#audio-track #audio-toggle { background:var(--accent); color:var(--bg); min-width:80px; }
+#audio-number { font-size:12px; color:var(--muted); text-align:center; overflow-wrap:anywhere; }
+@media (orientation:landscape) and (max-height:480px) {
+  #reader-dock #audio-track { flex:1.25; }
+  #audio-track button { padding-inline:3px; font-size:12px; }
+}

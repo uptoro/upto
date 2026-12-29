@@ -541,3 +541,88 @@ test("chooser refreshes installed voices, needs explicit click and releases list
   assert.equal(spoken[0].voice,chinese);
   run("stopNarration()");
 });
+
+function transportContext() {
+  const env=bilingualContext();
+  const nodes={listen:env.el};
+  env.ctx.document.getElementById=id=>nodes[id]??={};
+  env.engine.pause=()=>env.engine.paused=true;
+  env.engine.resume=()=>env.engine.paused=false;
+  env.run('restorePosition=p=>readingPosition=p');
+  return {...env,nodes};
+}
+test("pause clears timeout and resume continues the same utterance before idle reset",()=>{
+  const {run,engine,spoken,nodes}=transportContext();
+  run("listenParagraph();toggleNarration()");
+  assert.equal(engine.paused,true);
+  assert.equal(nodes["audio-toggle"].textContent,"▶ 계속");
+  assert.equal(nodes["reading-track"].hidden,true);
+  run("toggleNarration()");
+  assert.equal(engine.paused,false);
+  assert.equal(spoken.length,1);
+  spoken[0].onend();
+  assert.equal(nodes["audio-track"].hidden,true);
+  assert.equal(nodes["reading-track"].hidden,false);
+  assert.equal(run("narration"),null);
+});
+test("a late Chinese end during pause defers Korean until resume",()=>{
+  const {run,spoken,voice}=transportContext();
+  run('listenParagraph("both");toggleNarration()');
+  spoken[0].onend();
+  assert.equal(spoken.length,1);
+  run("toggleNarration()");
+  assert.equal(spoken[1].voice,voice);
+  spoken[1].onend();
+  assert.equal(run("narration"),null);
+});
+test("unsupported pause retries only the interrupted chunk and ignores stale callbacks",()=>{
+  const {run,spoken,engine,hints}=transportContext();
+  delete engine.pause;
+  run('current.paragraphs[1].ko="가".repeat(140)+"나".repeat(140)+"끝";listenParagraph()');
+  spoken[0].onend();
+  run("toggleNarration()");
+  spoken[1].onend();
+  assert.equal(spoken.length,2);
+  assert.match(hints[0],/구간/);
+  run("toggleNarration()");
+  assert.equal(spoken[2].text,"나".repeat(140));
+  spoken[2].onend();
+  assert.equal(spoken[3].text,"끝");
+  spoken[3].onend();
+});
+test("manual previous and next honor boundaries and invalidate interrupted playback",()=>{
+  const {run,nodes,spoken,engine}=transportContext();
+  run("listenParagraph();toggleNarration();moveNarration(-1);moveNarration(-1)");
+  assert.equal(engine.paused,false);
+  assert.equal(nodes["audio-prev"].disabled,true);
+  assert.equal(spoken[1].text,"첫 문단");
+  run("moveNarration(1);moveNarration(1);moveNarration(1)");
+  spoken[0].onend();spoken[2].onerror();
+  assert.equal(spoken.length,4);
+  assert.equal(spoken[3].text,"다음");
+  assert.equal(run("readingPosition.anchor.block"),3);
+  assert.equal(nodes["audio-next"].disabled,true);
+  spoken[3].onend();
+  assert.equal(run("narration"),null);
+});
+test("missing original preserves current audio and moving keeps both languages",()=>{
+  const {run,spoken,hints,chinese,voice}=transportContext();
+  run('listenParagraph("both");moveNarration(1)');
+  assert.match(hints[0],/원문/);
+  assert.equal(spoken.length,1);
+  run('current.paragraphs[2].orig="文";moveNarration(1)');
+  assert.equal(spoken[1].voice,chinese);
+  assert.equal(run("readingPosition.anchor.block"),4);
+  spoken[1].onend();
+  assert.equal(spoken[2].voice,voice);
+  spoken[2].onend();
+});
+test("stop during pause clears the engine before another play and ignores old end",()=>{
+  const {run,engine,spoken}=transportContext();
+  run('listenParagraph("both");toggleNarration();stopNarration();listenParagraph()');
+  spoken[0].onend();
+  assert.equal(engine.paused,false);
+  assert.equal(spoken.length,2);
+  spoken[1].onend();
+  assert.equal(run("narration"),null);
+});
