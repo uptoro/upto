@@ -1208,3 +1208,52 @@ test("share panel requires user action, supports manual copy and never sends tex
   assert.equal(sent.url,"https://uptoro.github.io/upto/#passage/heart/3");
   assert.deepEqual(Object.keys(sent).sort(),["title","url"]);
 });
+
+test("ink anchors survive insertion, distinguish repeats and exclude edited paragraphs",()=>{
+  const {run}=appContext();
+  assert.ok(run(`data.every(s=>new Set(inkAnchors(s)).size===s.paragraphs.length)`));
+  run('const a={ko:"가"},b={ko:"나",orig:"文"},keys=inkAnchors({paragraphs:[a,b,a]})');
+  assert.ok(run('keys[0]!==keys[2] && keys[1]===inkAnchors({paragraphs:[b]})[0]'));
+  assert.notEqual(run('keys[1]'),run('inkAnchors({paragraphs:[{...b,orig:"字"}]})[0]'));
+});
+test("highlighter changes only paint on both blocks, switches colors, erases and resumes navigation",()=>{
+  const {ctx,run,store,blocks}=viewContext(data[0]);
+  for(const block of blocks) block.dataset={};
+  const original=blocks.map(b=>b.textContent);
+  ctx.document.createElement=()=>({children:[],dataset:{},append(...items){this.children.push(...items)},setAttribute(){}});
+  run(`const ui=inkTools(current), main={firstChild:{textContent:"2문단"},dataset:{}};
+    let moved=false;ui.bind(passageOutline(current)[1],main,()=>moved=true);
+    ui.bar.children[1].onclick();main.onclick()`);
+  assert.equal(blocks[2].dataset.ink,"yellow");
+  assert.equal(blocks[3].dataset.ink,"yellow");
+  assert.equal(blocks[0].dataset.ink,undefined);
+  run('ui.bar.children[2].onclick();main.onclick()');
+  assert.equal(run('inkMap(current).get(inkAnchors(current)[1])'),"mint");
+  assert.equal(JSON.parse(store.get("highlights:heart")).length,1);
+  run('ui.bar.children[4].onclick();main.onclick()');
+  assert.equal(blocks[2].dataset.ink,undefined);
+  assert.equal(blocks[3].dataset.ink,undefined);
+  assert.equal(run('moved'),false);
+  assert.equal(run('ui.bar.children[0].onclick();main.onclick();moved'),true);
+  assert.deepEqual(blocks.map(b=>b.textContent),original);
+});
+test("highlight-only backup merges safely, rejects invalid colors and keeps local conflicts",()=>{
+  const a=backupEnv(),b=backupEnv();
+  a.run('saveInk(data[0],inkAnchors(data[0])[0],"pink")');
+  b.ctx.file=JSON.parse(a.run("JSON.stringify(fullBackup())"));
+  assert.equal(b.run("const plan=restorePlan(file);plan.counts.highlights"),1);
+  b.run("applyBackup(plan)");
+  assert.equal(b.run("restorePlan(file).changes.length"),0);
+  b.run('saveInk(data[0],inkAnchors(data[0])[0],"mint")');
+  assert.equal(b.run('restorePlan(file).counts.skipped'),1);
+  assert.equal(b.run('inkMap(data[0]).get(inkAnchors(data[0])[0])'),"mint");
+  assert.throws(()=>b.run('file.books[0].highlights[0].color="bad";restorePlan(file)'));
+});
+test("personal highlights stay separate and failed writes leave earlier colors intact",()=>{
+  const {ctx,run}=backupEnv();
+  run('const book={...data[0],id:"my-1"},key=inkAnchors(book)[0];saveInk(book,key,"mint")');
+  assert.equal(run("inkMap(data[0]).size"),0);
+  ctx.localStorage.setItem=()=>{throw Error("quota")};
+  assert.throws(()=>run('saveInk(book,key,"pink")'));
+  assert.equal(run("inkMap(book).get(key)"),"mint");
+});
