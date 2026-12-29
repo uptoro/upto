@@ -263,3 +263,9 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
   #reader-dock .progress-row { flex:1; }
   #reader-dock .reader-actions { flex:1.35; }
 }
+
+#listen[data-playing="true"] { background:var(--accent); color:var(--bg); }
+#listen[data-playing="true"] span { color:inherit; }
+@media (orientation:landscape) and (max-height:480px) and (max-width:700px) {
+  #reader-dock .reader-actions { flex:1.8; gap:1px; }
+}

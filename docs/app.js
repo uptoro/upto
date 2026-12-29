@@ -72,6 +72,7 @@ function changeMode(next) {
   if (current) { applyReadingMode(); restorePosition(saved); }
 }
 function setFocus(active) {
+  stopNarration();
   if (!current) return;
   flushPosition();
   const saved = readingPosition;
@@ -345,6 +346,7 @@ function readerScrollBehavior() {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 }
 function movePage(direction) {
+  stopNarration();
   if (!current) return;
   const app = $("app");
   if (readingMode() === "page") {
@@ -400,6 +402,7 @@ async function refreshList() {
 }
 
 function showList() {
+  stopNarration();
   globalThis.CSS?.highlights?.delete("passage");
   flushPosition();
   if (layoutFrame !== null) cancelAnimationFrame(layoutFrame);
@@ -858,6 +861,7 @@ function itemButton(s, cls = "") {
 }
 
 function openSutra(id) {
+  stopNarration();
   const s = sutras.find((x) => x.id === id);
   if (!s) return;
   flushPosition();
@@ -970,7 +974,85 @@ function showOutline() {
   list.scrollTop=active.offsetTop-(list.clientHeight-active.offsetHeight)/2;
 }
 
+let narration = null;
+function speechButton(active, number) {
+  const button = $("listen");
+  button.setAttribute("data-playing", String(active));
+  button.firstElementChild.textContent = active ? "■" : "▶";
+  button.lastChild.textContent = active ? "정지" : "듣기";
+  button.setAttribute("aria-label", active ? number + "문단 듣기 정지" : "현재 문단 한글 풀이 듣기");
+}
+function stopNarration(cancel = true) {
+  const session = narration;
+  if (!session) return;
+  narration = null; // cancel can synchronously dispatch an error or end event.
+  clearTimeout(session.timer);
+  speechButton(false);
+  if (cancel) {
+    try { session.engine.cancel(); } catch { /* Already unavailable. */ }
+  }
+}
+function speechHint(message) {
+  openPanel("한글 풀이 듣기", el("p", {className:"panel-hint",textContent:message}));
+}
+function listenParagraph() {
+  if (narration) return stopNarration();
+  if (!current) return;
+  flushPosition();
+  const index = outlineIndex(passageOutline(current), readingPosition?.anchor?.block ?? 0);
+  const text = current.paragraphs[index]?.ko.trim();
+  if (!text) return toast("이 문단에 한글 풀이가 없습니다.");
+  const engine = window.speechSynthesis;
+  if (!engine?.getVoices || !engine.speak || !engine.cancel || !window.SpeechSynthesisUtterance)
+    return speechHint("이 브라우저는 음성 읽기를 지원하지 않습니다. 다른 브라우저에서 열어 주세요.");
+  let voices;
+  try { voices = engine.getVoices(); } catch { voices = []; }
+  if (!voices.length)
+    return speechHint("기기 음성 목록을 불러오지 못했습니다. 잠시 후 듣기를 다시 누르거나 기기의 음성 설정을 확인해 주세요.");
+  const voice = voices.find(v => v.localService === true && /^ko(?:[-_]|$)/i.test(v.lang));
+  if (!voice)
+    return speechHint("기기에 설치된 한국어 음성을 찾지 못했습니다. 기기 설정에서 한국어 음성을 내려받은 뒤 다시 시도해 주세요. 온라인 음성은 사용하지 않습니다.");
+
+  const session = narration = {engine};
+  const fail = () => {
+    if (session !== narration) return;
+    stopNarration();
+    toast("음성을 재생하지 못했습니다. 기기 음성을 확인해 주세요.");
+  };
+  // Bound each utterance, preferring natural breaks within this paragraph.
+  let rest = text;
+  function speakNext() {
+    if (session !== narration) return;
+    if (!rest) return stopNarration(false);
+    let end = Math.min(rest.length, 140);
+    if (end < rest.length) {
+      const boundary = rest.slice(0,end).search(/\s+\S*$/u);
+      if (boundary > 65) end = boundary + 1;
+      else if (/[\uD800-\uDBFF]/.test(rest[end-1])) end--;
+    }
+    try {
+      const part = session.part = new window.SpeechSynthesisUtterance(rest.slice(0,end));
+      rest = rest.slice(end).trimStart();
+      part.voice = voice;
+      part.lang = voice.lang;
+      part.onerror = () => { if (session.part === part) fail(); };
+      part.onend = () => {
+        if (session !== narration || session.part !== part) return;
+        clearTimeout(session.timer);
+        session.part = null;
+        speakNext();
+      };
+      session.timer = setTimeout(fail, 90000);
+      engine.speak(part);
+    } catch { fail(); }
+  }
+  speechButton(true,index+1);
+  speakNext();
+}
+
 let swipeStart = null;
+$("listen").onclick = listenParagraph;
+window.addEventListener("pagehide", () => stopNarration());
 document.addEventListener("touchstart", (event) => {
   if (!current || !$("app").contains(event.target) || event.touches.length !== 1) {
     swipeStart = null;
@@ -1059,6 +1141,7 @@ $("panel-close").onclick = () => $("panel").close();
 $("page-prev").onclick = () => movePage(-1);
 $("page-next").onclick = () => movePage(1);
 $("restart-reading").addEventListener("click", (event) => {
+  stopNarration();
   event.preventDefault();
   event.stopPropagation();
   if (!current) return;
@@ -1176,6 +1259,7 @@ async function restoreBackup(file) {
   } catch(e) {alert(e.message||"백업을 읽지 못했습니다.");}
 }
 function jumpToAnchor(anchor,hit=null) {
+  stopNarration();
   if (!current) return;
   const id=current.id;
   if ($("panel").open) $("panel").close();
