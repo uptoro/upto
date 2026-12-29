@@ -58,3 +58,28 @@ test('related panel opens reviewed passage and displays explicit source and cont
   panel.children.at(-1).onclick();assert.ok(back);
   assert.match(app,/related\.onclick=\(\)=>showRelated\(book\)/);
 });
+test('outline counts distinct related books and omits empty recommendations',()=>{
+  for(const b of data){
+    const groups=run('relatedRows(data,'+JSON.stringify(b.id)+')');
+    const ids=new Set(groups.flatMap(group=>group.links.map(r=>r.book.id)));
+    assert.equal(run('relatedBookCount(data,'+JSON.stringify(b.id)+')'),ids.size);
+    assert.ok(!ids.has(b.id));
+  }
+  assert.equal(run('relatedBookCount(data,"heart")'),2);
+  assert.equal(run('relatedBookCount(data,"my-heart")'),0);
+  assert.equal(run('relatedBookCount(data.filter(b=>b.id==="heart"),"heart")'),0);
+});
+test('every related passage links back to its starting passage under the same topic',()=>{
+  let count=0;
+  for(const book of data){
+    for(const g of run('relatedRows(data,'+JSON.stringify(book.id)+')')){
+      for(const target of g.links){
+        const reverse=run('relatedRows(data,'+JSON.stringify(target.book.id)+')').find(x=>x.topic===g.topic);
+        assert.ok(reverse.from.some(r=>r.index===target.index));
+        assert.ok(reverse.links.some(r=>r.book.id===book.id && r.index===g.from[0].index));
+        count++;
+      }
+    }
+  }
+  assert.equal(count,42);
+});

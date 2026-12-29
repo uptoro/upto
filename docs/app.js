@@ -1676,9 +1676,10 @@ function showOutline() {
   }
   const memos=el("button",{type:"button",className:"toc-orig",textContent:"메모 검색"});
   memos.onclick=showMemos;
-  if (!current.id.startsWith("my-") && current.id!=="sample-long") {
+  const relatedCount=typeof relatedBookCount==="function" ? relatedBookCount(sutras,current.id) : 0;
+  if (relatedCount) {
     const book=current;
-    const related=el("button",{type:"button",className:"panel-button related-open",textContent:"관련 경전"});
+    const related=el("button",{type:"button",className:"panel-button related-open",textContent:"관련 경전 · "+relatedCount+"편"});
     related.onclick=()=>showRelated(book);
     box.append(related);
   }
