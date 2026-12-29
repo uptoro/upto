@@ -581,7 +581,9 @@ function showList() {
     search.focus();
   });
   search.oninput = () => { libraryQuery = search.value; renderLibrary(results); };
-  app.append(intro, actions, el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
+  const planButton=el("button",{id:"plan-open",type:"button",className:"panel-button",textContent:"읽기 계획"});
+  planButton.onclick=showPlans;
+  app.append(intro, actions,planButton, el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
   updateDaily();
   renderLibrary(results);
   window.scrollTo(0, 0);
@@ -701,7 +703,126 @@ function dailyPassage(books,day=koreaDay()) {
   return null;
 }
 let dayTimer;
+const PLAN_KEY="readingPlans";
+function validPlan(p) {
+  return typeof p?.book==="string" && !!p.book && [7,14,30].includes(p.days) &&
+    Number.isInteger(p.start) && inRange(p.start,0,100000) &&
+    Number.isSafeInteger(p.size) && p.size>0 && Array.isArray(p.done) &&
+    new Set(p.done).size===p.done.length && p.done.every(d=>Number.isInteger(d)&&inRange(d,1,p.days));
+}
+function planKey(p) {return JSON.stringify([p.book,p.start,p.days]);}
+function planRange(p,d) {
+  if(p.size<p.days) {
+    const n=(d-1)%p.size+1;
+    return {first:n,last:n,review:d>p.size};
+  }
+  return {first:Math.ceil((d-1)*p.size/p.days)+1,last:Math.ceil(d*p.size/p.days),review:false};
+}
+function planDay(p,today=koreaDay()) {return today-p.start+1;}
+function planRangeLabel(p,d) {
+  const {first,last,review}=planRange(p,d);
+  return (review?"복습 · ":"")+(first===last?first:first+"~"+last)+"문단";
+}
+function readPlans() {
+  const items=backupRead(PLAN_KEY,[]);
+  if(!Array.isArray(items)||!items.every(validPlan)) throw Error("계획 저장 데이터를 확인해 주세요.");
+  return items;
+}
+function createPlan(book,days) {
+  const items=readPlans(),start=koreaDay();
+  const p={book:book.id,start,days,size:book.paragraphs.length,done:[]};
+  if(!validPlan(p)) throw Error("기간과 경전을 확인해 주세요.");
+  if(items.some(x=>x.book===book.id && (planKey(x)===planKey(p) || (planDay(x,start)<=x.days && x.done.length<x.days))))
+    throw Error("이미 진행 중인 경전입니다.");
+  store.set(PLAN_KEY,[p,...items]);
+}
+function setPlanDay(p,d,checked) {
+  const items=readPlans(),item=items.find(x=>planKey(x)===planKey(p));
+  if(!item || item.size!==p.size || !Number.isInteger(d) || d<1 || d>Math.min(item.days,planDay(item)))
+    throw Error("계획을 다시 열어 날짜를 확인해 주세요.");
+  item.done=item.done.filter(n=>n!==d);
+  if(checked) item.done.push(d);
+  store.set(PLAN_KEY,items);
+}
+function refreshPlanButton() {
+  const btn=$("plan-open");
+  if(!btn) return;
+  btn.textContent="읽기 계획";
+  try {
+    const active=readPlans().filter(p=>planDay(p)>0&&planDay(p)<=p.days);
+    if(active.length) btn.textContent+=" · 오늘 "+active.filter(p=>p.done.includes(planDay(p))).length+"/"+active.length;
+  } catch {}
+}
+function showPlans() {
+  const books=sutras.filter(b=>b.id!=="sample-long"&&b.paragraphs.length);
+  const pick=el("select",{"aria-label":"계획할 경전"});
+  for(const b of books) pick.append(el("option",{value:b.id,textContent:b.title}));
+  const length=el("select",{"aria-label":"계획 기간"});
+  for(const n of [7,14,30]) length.append(el("option",{value:String(n),textContent:n+"일"}));
+  const start=el("button",{className:"panel-button",type:"button",textContent:"오늘부터 시작"});
+  const hint=el("p",{className:"panel-hint"}),error=el("p",{role:"alert"}),list=el("div");
+  const box=el("div",{className:"plans"},[el("div",{className:"mark-controls"},[pick,length]),hint,start,error,list]);
+  const selected=()=>books.find(b=>b.id===pick.value);
+  function preview() {
+    const size=selected()?.paragraphs.length,days=Number(length.value);
+    start.disabled=!size;
+    hint.textContent=!size?"경전을 먼저 추가하세요.":size+"문단 · "+(size<days?"하루 한 문단씩 읽고 남은 날은 처음부터 복습합니다.":
+      "하루 "+(size%days?Math.floor(size/days)+"~":"")+Math.ceil(size/days)+"문단씩 읽습니다.");
+  }
+  function commit(action) {
+    try {action();refreshPlanButton();error.textContent="";return true;}
+    catch(e) {error.textContent=e.name==="Error"?e.message:"계획을 저장하지 못했습니다. 기기 저장 공간을 확인해 주세요.";return false;}
+  }
+  function render() {
+    list.replaceChildren();
+    let items;
+    try {items=readPlans();} catch {error.textContent="기존 계획을 읽지 못했습니다. 저장 데이터를 확인해 주세요.";return;}
+    if(!items.length) return;
+    list.append(el("p",{className:"panel-hint",textContent:"한국 날짜 기준입니다. 구절을 읽은 뒤 직접 완료를 체크하세요."}));
+    for(const p of items) {
+      const book=books.find(b=>b.id===p.book),today=planDay(p);
+      const section=el("section",{className:"plan-card"});
+      const status=el("p",{role:"status"});
+      const bar=el("progress",{max:p.days,value:p.done.length,"aria-label":"읽기 계획 진행률"});
+      const date=new Date(p.start*DAY_MS).toISOString().slice(0,10);
+      function progress(){
+        bar.value=p.done.length;
+        status.textContent=date+" 시작 · "+p.days+"일 계획 · "+p.done.length+"/"+p.days+"일 완료 ("+Math.round(100*p.done.length/p.days)+"%)";
+      }
+      progress();
+      section.append(el("strong",{textContent:book?.title||"연결된 경전 없음"}),status,bar);
+      list.append(section);
+      if(book?.paragraphs.length!==p.size) {
+        section.append(el("p",{textContent:"원래 경전과 문단 수를 확인해 주세요. 기록은 유지됩니다."}));
+        continue;
+      }
+      const details=el("details",{},[el("summary",{textContent:"전체 일정"})]);
+      for(let d=1;d<=p.days;d++) {
+        const label=(today===d?"오늘 · ":"")+d+"일차 · "+planRangeLabel(p,d);
+        const jump=el("button",{type:"button",textContent:label+" ›"});
+        jump.onclick=()=>{
+          $("panel").close();
+          openSutra(book.id,passageOutline(book)[planRange(p,d).first-1],"읽기 계획");
+        };
+        const done=el("input",{type:"checkbox",checked:p.done.includes(d),disabled:d>today,"aria-label":label+" 완료"});
+        done.onchange=()=>{
+          if(!commit(()=>setPlanDay(p,d,done.checked))) {done.checked=!done.checked;return;}
+          p.done=readPlans().find(x=>planKey(x)===planKey(p)).done;
+          progress();
+        };
+        const line=el("div",{className:"plan-line"},[jump,el("label",{},[done,"완료"])]);
+        (d===today?section:details).append(line);
+      }
+      section.append(details);
+    }
+  }
+  start.onclick=()=>{if(commit(()=>createPlan(selected(),Number(length.value)))) render();};
+  pick.onchange=length.onchange=preview;
+  preview();render();openPanel("읽기 계획",box);
+}
+
 function updateDaily() {
+  refreshPlanButton();
   clearTimeout(dayTimer);
   const slot=$("daily-slot");
   if(!slot) return;
@@ -1877,7 +1998,7 @@ function fullBackup() {
     if(position || scroll!=null || bookmarks.length || audio || highlights.length || memos.length)
       books.push({id,position,scroll,bookmarks,audio,highlights,memos});
   }
-  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),personal,folders,
+  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),personal,folders,plans:readPlans(),
     favorites:read("favorites",[]),recent:read("recentSutras",[]),last:read("last",null),settings,books};
 }
 function checkBackup(ok) {
@@ -1897,7 +2018,7 @@ function restorePlan(data) {
     if(raw!==before.get(key)) changes.push({key,raw});
   }
   const folders=read("myFolders",[]), personal=read("mySutras",[]);
-  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,highlights:0,memos:0,settings:0,recent:0,last:0,skipped:0};
+  const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,highlights:0,memos:0,plans:0,settings:0,recent:0,last:0,skipped:0};
   const known=new Map([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>[s.id,s]));
   const seen=new Set(), blocked=new Set();
   for(const f of data.folders) {
@@ -1934,6 +2055,20 @@ function restorePlan(data) {
   checkBackup(strings(data.favorites) && strings(data.recent) && (data.last===null||typeof data.last==="string") &&
     record(data.settings) && Array.isArray(data.books));
   const usable=id=>known.has(id)&&!blocked.has(id);
+  if(data.plans!==undefined) {
+    checkBackup(Array.isArray(data.plans)&&data.plans.every(validPlan));
+    const items=read(PLAN_KEY,[]);
+    checkBackup(Array.isArray(items)&&items.every(validPlan));
+    for(const p of data.plans) {
+      if(!usable(p.book)||known.get(p.book).paragraphs.length!==p.size) {counts.skipped++;continue;}
+      const old=items.find(x=>planKey(x)===planKey(p));
+      if(!old) {items.push(p);counts.plans++;continue;}
+      if(old.size!==p.size) {counts.skipped++;continue;}
+      const added=p.done.filter(d=>!old.done.includes(d));
+      if(added.length) {old.done.push(...added);counts.plans++;}
+    }
+    if(counts.plans) put(PLAN_KEY,items);
+  }
   for(const [key,ids] of [["favorites",data.favorites],["recentSutras",data.recent]]) {
     const old=read(key,[]), added=[...new Set(ids)].filter(id=>!old.includes(id));
     const valid=added.filter(usable);
@@ -2080,7 +2215,7 @@ async function restoreBackup(file) {
     const hint=textContent=>el("p",{className:"panel-hint",textContent});
     summary.append(hint(data.version===1?"이전 형식의 파일에는 개인 경전과 폴더만 들어 있습니다.":"전체 백업 v2에서 새로 추가할 항목입니다."));
     for(const [label,count] of [["개인 경전",c.personal],["폴더",c.folders],["즐겨찾기",c.favorites],
-      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["형광펜",c.highlights],["개인 메모",c.memos],["설정",c.settings]]) {
+      ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["형광펜",c.highlights],["개인 메모",c.memos],["읽기 계획",c.plans],["설정",c.settings]]) {
       summary.append(el("div",{className:"backup-line"},[label,el("strong",{textContent:String(count)})]));
     }
     summary.append(hint("같은 경전의 진도와 설정은 이 기기 값을 유지합니다. 즐겨찾기·책갈피·형광펜은 합치고 같은 문단은 기기 색과 메모를 유지합니다. 충돌 또는 호환되지 않는 항목 "+c.skipped+"건은 제외합니다."));
@@ -2493,7 +2628,7 @@ function showSettings() {
     const file=el("input",{type:"file",accept:".json,application/json",hidden:true});
     file.onchange=async()=>{if(file.files[0]) await restoreBackup(file.files[0]);file.value="";};
     restoreBtn.onclick=()=>file.click();
-    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 형광펜, 개인 메모, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 개인 경전과 메모가 포함된 파일은 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
+    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 형광펜, 개인 메모, 읽기 계획, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 개인 경전과 메모가 포함된 파일은 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
   }
   openPanel("읽기 설정",content);
 }

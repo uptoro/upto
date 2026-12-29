@@ -1,5 +1,5 @@
-const CACHE = "sutra-v85";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=85", "app.js?v=85", "daily.js?v=85", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v86";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=86", "app.js?v=86", "daily.js?v=86", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
