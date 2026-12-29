@@ -12,7 +12,67 @@ const FONT_FAMILIES = {
 };
 let libraryTab = "all", libraryQuery = "", librarySort = store.get("librarySort", "default");
 let toastTimer = null;
-function styles() { return { ...STYLE_DEFAULTS, ...store.get("readerStyle", {}) }; }
+const READING_PRESETS = {
+  paper:{label:"종이색",sample:"가",theme:"sepia",fs:21,style:{family:"serif",leading:1.85}},
+  night:{label:"야간",sample:"☾",theme:"dark",fs:21,style:{leading:1.85,spacing:0.02}},
+  large:{label:"큰 글자",sample:"가",theme:"light",fs:28,style:{weight:"600",leading:1.65,margin:16}},
+  study:{label:"한문 학습",sample:"文",theme:"white",fs:22,style:{family:"serif",leading:1.95,spacing:0.04,gap:1.2}}
+};
+const PRESET_KEY = "readingPresets";
+function presetState() {
+  const state=store.get(PRESET_KEY,null);
+  return settingChecks[PRESET_KEY](state) ? state : {active:"personal",custom:{}};
+}
+function readingAppearance(state=presetState()) {
+  const id=state.active;
+  if (id==="personal") return {id,fs:clamp(store.get("fs",20),42)||20,
+    theme:store.get("theme","light"),style:{...STYLE_DEFAULTS,...store.get("readerStyle",{})}};
+  const preset=READING_PRESETS[id];
+  return {...(state.custom[id] || {fs:preset.fs,theme:preset.theme,style:{...STYLE_DEFAULTS,...preset.style}}),id};
+}
+function saveAppearance(key,value) {
+  const state=presetState(), appearance=readingAppearance(state);
+  if (key==="fs" || key==="theme") appearance[key]=value;
+  else appearance.style={...appearance.style,[key]:value};
+  if (state.active==="personal") {
+    if (key==="fs" || key==="theme") store.set(key,value);
+    else store.set("readerStyle",appearance.style);
+  } else {
+    const {fs,theme,style}=appearance;
+    state.custom[state.active]={fs,theme,style};
+    store.set(PRESET_KEY,state);
+  }
+}
+function selectPreset(id,reset=false) {
+  if (id!=="personal" && !Object.hasOwn(READING_PRESETS,id)) return false;
+  if (current) flushPosition();
+  const saved=readingPosition;
+  const state=presetState();
+  if (reset) delete state.custom[id];
+  try {store.set(PRESET_KEY,{...state,active:id});}
+  catch {alert("읽기 설정을 저장하지 못했습니다. 기기 저장 공간을 확인해 주세요.");return false;}
+  applySettings();
+  if (current) restorePosition(saved);
+  return true;
+}
+function presetPicker() {
+  const active=presetState().active;
+  const box=el("div",{className:"preset-picker",role:"group","aria-label":"가독성 프리셋"});
+  for(const [id,p] of Object.entries(READING_PRESETS)) {
+    const btn=el("button",{type:"button",id:"preset-"+id,"aria-pressed":String(active===id)},[
+      el("span",{"aria-hidden":"true",textContent:p.sample}),p.label
+    ]);
+    btn.onclick=()=>{if(selectPreset(id)){showSettings();$("preset-"+id).focus({preventScroll:true});}};
+    box.append(btn);
+  }
+  const personal=el("button",{type:"button",id:"preset-personal","aria-pressed":String(active==="personal"),
+    textContent:active==="personal"?"✓ 내 설정 사용 중":"내 설정으로 돌아가기"});
+  personal.onclick=()=>{if(selectPreset("personal")){showSettings();$("preset-personal").focus({preventScroll:true});}};
+  box.append(personal,el("small",{textContent:active==="personal"?"프리셋을 바꿔도 내 글자와 색상 설정은 유지됩니다.":
+    READING_PRESETS[active].label+" 사용 중 · 글자와 색상 변경은 이 프리셋에만 저장됩니다."}));
+  return box;
+}
+
 function favorites() { return store.get("favorites", []); }
 function bookmarks(id) { return store.get("bookmarks:" + id, []); }
 function toast(message) {
@@ -32,8 +92,9 @@ let sutras = [];
 let current = null;
 
 function applySettings() {
-  const size = clamp(store.get("fs", 20), 42) || 20;
-  const root = document.documentElement, st = styles();
+  const {fs:size,theme,style:st,id}=readingAppearance();
+  const root=document.documentElement;
+  root.dataset.preset=id;
   root.style.setProperty("--fs", size + "px");
   root.style.setProperty("--reading-family", FONT_FAMILIES[st.family] || FONT_FAMILIES.sans);
   root.style.setProperty("--reading-weight", st.weight === "600" ? "600" : "400");
@@ -42,7 +103,7 @@ function applySettings() {
   root.style.setProperty("--reading-margin", st.margin + "px");
   root.style.setProperty("--letter-spacing", st.spacing + "em");
   $("font-size").textContent = size + "px";
-  root.dataset.theme = THEMES.includes(store.get("theme", "light")) ? store.get("theme", "light") : "light";
+  root.dataset.theme = THEMES.includes(theme) ? theme : "light";
   updateChrome();
 }
 function focusReserve() {
@@ -59,8 +120,7 @@ function updateChrome() {
 function changeLayoutSetting(key, value) {
   if (current) flushPosition();
   const saved = readingPosition;
-  if (key === "fs" || key === "theme") store.set(key, value);
-  else store.set("readerStyle", { ...styles(), [key]: value });
+  saveAppearance(key,value);
   applySettings();
   if (current && key !== "theme") restorePosition(saved);
 }
@@ -203,11 +263,11 @@ function updatePageHeight() {
   } else app.style.removeProperty("--reader-height");
 }
 function layoutKey() {
-  const app = $("app");
+  const app = $("app"), appearance=readingAppearance();
   return [readingMode(), textView, window.innerWidth, window.innerHeight,
     app.clientWidth, readingMode() === "page" ? app.clientHeight : 0,
     $("bar").offsetHeight, $("font-tools").offsetHeight, $("reader-dock").offsetHeight, focusReserve(),
-    store.get("fs", 20), JSON.stringify(styles()), pagePadding()].join(":");
+    appearance.id, appearance.fs, JSON.stringify(appearance.style), pagePadding()].join(":");
 }
 
 function characterRect(block, offset) {
@@ -1458,6 +1518,10 @@ const inRange = (v,min,max) => Number.isFinite(v) && v>=min && v<=max;
 const record = v => v && typeof v==="object" && !Array.isArray(v);
 const strings = v => Array.isArray(v) && v.every(x=>typeof x==="string");
 const settingChecks = {
+  [PRESET_KEY]:v=>record(v) && typeof v.active==="string" &&
+    (v.active==="personal" || Object.hasOwn(READING_PRESETS,v.active)) && record(v.custom) && Object.entries(v.custom).every(([id,p])=>
+      Object.hasOwn(READING_PRESETS,id) && record(p) && settingChecks.fs(p.fs) &&
+      settingChecks.theme(p.theme) && settingChecks.readerStyle(p.style)),
   fs:v=>inRange(v,12,42), theme:v=>THEMES.includes(v),
   textView:v=>TEXT_VIEWS.includes(v),
   readingMode:v=>["scroll","page"].includes(v),
@@ -1567,7 +1631,9 @@ function restorePlan(data) {
     const value=data.settings[key];
     checkBackup(validate(value));
     const old=read(key);
-    if(old===undefined) {put(key,value);counts.settings++;}
+    if(key===PRESET_KEY && old===undefined && ["fs","theme","readerStyle"].some(k=>read(k)!==undefined)) {
+      put(key,{...value,active:"personal"});counts.settings++;
+    } else if(old===undefined) {put(key,value);counts.settings++;}
     else if(JSON.stringify(old)!==JSON.stringify(value)) counts.skipped++;
   }
   const handled=new Set();
@@ -1784,18 +1850,13 @@ $("restart-reading").addEventListener("click", (event) => {
     anchor: { block: 0, offset: 0 }, layout: layoutKey() });
 }, { passive: false });
 function changeFontSize(delta) {
-  flushPosition();
-  const saved = readingPosition;
-  store.set("fs", Math.max(12, Math.min(42, store.get("fs", 20) + delta)));
-  applySettings();
-  if (current) restorePosition(saved);
+  changeLayoutSetting("fs",Math.max(12,Math.min(42,readingAppearance().fs+delta)));
 }
 $("bigger").onclick = () => changeFontSize(2);
 $("smaller").onclick = () => changeFontSize(-2);
 $("theme").onclick = () => {
-  const i = THEMES.indexOf(store.get("theme", "light"));
-  store.set("theme", THEMES[(i + 1) % THEMES.length]);
-  applySettings();
+  const i = THEMES.indexOf(readingAppearance().theme);
+  changeLayoutSetting("theme",THEMES[(i+1)%THEMES.length]);
 };
 
 function openPanel(title, content) {
@@ -1821,18 +1882,23 @@ function showSettings() {
     slider.onchange=()=>changeLayoutSetting(key,Number(slider.value));
     content.append(el("label",{className:"setting-row"},[el("span",{},[label,number]),slider]));
   }
-  const st=styles();
+  content.append(presetPicker());
+  const {style:st,theme,fs,id}=readingAppearance();
   selectSetting("읽기 방식","mode",[["scroll","세로 스크롤"],["page","좌우 페이지"]],readingMode(),(_key,value)=>changeMode(value));
-  selectSetting("화면 색상","theme",[["light","연한 녹색"],["white","흰색"],["sepia","종이색"],["dark","야간"]],store.get("theme","light"));
+  selectSetting("화면 색상","theme",[["light","연한 녹색"],["white","흰색"],["sepia","종이색"],["dark","야간"]],theme);
   selectSetting("글꼴","family",[["sans","고딕"],["serif","명조"],["mono","고정폭"]],st.family);
   selectSetting("글자 굵기","weight",[["400","보통"],["600","굵게"]],st.weight);
-  rangeSetting("글자 크기","fs",12,42,1,store.get("fs",20),"px");
+  rangeSetting("글자 크기","fs",12,42,1,fs,"px");
   rangeSetting("줄 간격","leading",1.2,2.5,0.05,st.leading,"배");
   rangeSetting("문단 간격","gap",0,2.2,0.05,st.gap,"em");
   rangeSetting("좌우 여백","margin",10,46,2,st.margin,"px");
   rangeSetting("글자 간격","spacing",0,0.12,0.01,st.spacing,"em");
-  const reset=el("button",{type:"button",className:"panel-button",textContent:"읽기 설정 초기화"});
+  const reset=el("button",{type:"button",className:"panel-button",textContent:id==="personal"?"읽기 설정 초기화":"이 프리셋 초기화"});
   reset.onclick=()=>{
+    if (id!=="personal") {
+      if (selectPreset(id,true)) showSettings();
+      return;
+    }
     if (!confirm("글자와 색상, 읽기 방식을 기본값으로 되돌릴까요? 경전과 읽던 위치는 유지됩니다.")) return;
     if (current) flushPosition();
     const saved=readingPosition;
