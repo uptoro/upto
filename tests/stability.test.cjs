@@ -1519,3 +1519,49 @@ test("private plan backup keeps matching personal book and failed check does not
   assert.throws(()=>b.run("setPlanDay(readPlans()[0],1,true)"));
   assert.equal(b.run("readPlans()[0].done.length"),0);
 });
+
+test("daily reading history retains maximum position without recording time or changing progress",()=>{
+  const {run,store}=backupEnv();
+  run('recordReading({id:"heart",progress:0.2},20000);recordReading({id:"heart",progress:0.1},20000);recordReading({id:"heart",progress:0.8},20000);recordReading({id:"heart",progress:0.3},20001);recordReading({id:"sample-long",progress:1},20001)');
+  assert.deepEqual(JSON.parse(store.get("readingHistory")),[{book:"heart",day:20000,progress:80},{book:"heart",day:20001,progress:30}]);
+  assert.equal(store.size,1);
+  assert.equal(run('historyRows(readReadingHistory(),sutras)[0].day'),20001);
+});
+test("reading history backup merges day maxima, accepts legacy and rejects invalid records",()=>{
+  const a=backupEnv(),b=backupEnv();
+  a.run('recordReading({id:"heart",progress:0.8},20000)');
+  b.ctx.file=JSON.parse(a.run("JSON.stringify(fullBackup())"));
+  b.run('recordReading({id:"heart",progress:0.4},20000);applyBackup(restorePlan(file))');
+  assert.equal(b.run("readReadingHistory()[0].progress"),80);
+  assert.equal(b.run("restorePlan(file).changes.length"),0);
+  b.run('file.history[0].progress=101');
+  assert.throws(()=>b.run("restorePlan(file)"));
+  assert.equal(b.run("delete file.history;restorePlan(file).counts.history"),0);
+});
+test("reading history storage failure or corrupt data preserves earlier records",()=>{
+  const {run,store,ctx}=backupEnv();
+  run('recordReading({id:"heart",progress:0.4},20000)');
+  ctx.localStorage.setItem=()=>{throw Error("quota")};
+  run('recordReading({id:"heart",progress:0.9},20000)');
+  assert.equal(run("readReadingHistory()[0].progress"),40);
+  store.set("readingHistory","[]x");
+  run('recordReading({id:"heart",progress:1},20000)');
+  assert.equal(store.get("readingHistory"),"[]x");
+});
+test("plan entry records today's visit without checking off a day or replacing resume",()=>{
+  const {run,store}=backupEnv();
+  store.set('readingPosition:heart','{"offset":17}');
+  run('createPlan(data[0],7);openSutra=(id,row)=>{current=data[0];readingPosition={id,progress:0.21}};openPlanReading(data[0],readPlans()[0],1)');
+  assert.equal(run('readReadingHistory()[0].progress'),21);
+  assert.equal(run('readPlans()[0].done.length'),0);
+  assert.equal(store.get('readingPosition:heart'),'{"offset":17}');
+});
+test("preview and passive position writes do not create history, active visits do",()=>{
+  const {run,store}=backupEnv();
+  run('const pos={id:"heart",mode:"scroll",progress:.5,anchor:{block:2,offset:0}};previewAnchor=pos.anchor;writePosition(pos,true)');
+  assert.equal(store.size,0);
+  run('previewAnchor=null;writePosition(pos)');
+  assert.equal(store.has("readingHistory"),false);
+  run('writePosition(pos,true)');
+  assert.equal(run('readReadingHistory()[0].progress'),50);
+});
