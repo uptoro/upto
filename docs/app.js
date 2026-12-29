@@ -997,7 +997,7 @@ function toggleNarration() {
       if (engine.paused || part) engine.resume();
       if (session !== narration || part !== session.part) return;
       if (!part) session.next();
-      else session.timer = setTimeout(session.fail,90000);
+      else session.timer = setTimeout(session.fail,session.timeout);
     } catch { session.fail(); }
     return;
   }
@@ -1063,6 +1063,33 @@ const speechModes = [
   {id:"orig", label:"한문 원문", fields:["orig"]},
   {id:"both", label:"둘 다 · 한문 → 한글", fields:["orig","ko"]}
 ];
+const SPEECH_KEY = "sutraSpeechSettings";
+const speechRates = [0.6,0.75,0.9,1,1.1,1.25,1.5,1.75,2];
+function readSpeechSettings() {
+  const saved = store.get(SPEECH_KEY,{});
+  return {
+    rate:speechRates.includes(saved.rate) ? saved.rate : 1,
+    ko:typeof saved.ko === "string" ? saved.ko : "",
+    orig:typeof saved.orig === "string" ? saved.orig : ""
+  };
+}
+const speechSettings = readSpeechSettings();
+function saveSpeechSetting(field,value) {
+  speechSettings[field] = value;
+  try { store.set(SPEECH_KEY,speechSettings); return true; }
+  catch { return false; }
+}
+function voiceKey(v) {
+  return JSON.stringify([v.lang,v.voiceURI || "",v.name || ""]);
+}
+function voiceLabel(v) {
+  return v.name ? v.name+" ("+v.lang+")" : v.lang;
+}
+function speechTrack(field,text,language,voices) {
+  const preferred = voices.find(v=>voiceKey(v)===speechSettings[field]);
+  return {text,language,voices,voice:preferred || voices[0],
+    unavailable:!!speechSettings[field] && !preferred};
+}
 function speechOptions(paragraph) {
   const engine = window.speechSynthesis;
   const supported = engine?.getVoices && engine.speak && engine.cancel && window.SpeechSynthesisUtterance;
@@ -1072,10 +1099,10 @@ function speechOptions(paragraph) {
     catch { /* Recheck on voiceschanged or manual refresh. */ }
   }
   const tracks = {
-    ko: {text:paragraph.ko.trim(), language:"한국어",
-      voice:voices.find(v => /^ko(?:[-_]|$)/i.test(v.lang))},
-    orig: {text:paragraph.orig?.trim(), language:"중국어",
-      voice:voices.find(v => /^(zh|cmn|yue)(?:[-_]|$)/i.test(v.lang))}
+    ko:speechTrack("ko",paragraph.ko.trim(),"한국어",
+      voices.filter(v => /^ko(?:[-_]|$)/i.test(v.lang))),
+    orig:speechTrack("orig",paragraph.orig?.trim(),"중국어",
+      voices.filter(v => /^(zh|cmn|yue)(?:[-_]|$)/i.test(v.lang)))
   };
   const options = speechModes.map(mode => {
     const queue = mode.fields.map(field => tracks[field]);
@@ -1087,7 +1114,7 @@ function speechOptions(paragraph) {
     else if (missing) reason = missing.language + " 기기 음성을 찾지 못했습니다.";
     return {...mode,queue,reason};
   });
-  return {engine,options};
+  return {engine,options,tracks};
 }
 function speechHint(message) {
   openPanel("문단 듣기", el("p", {className:"panel-hint",textContent:message}));
@@ -1109,12 +1136,42 @@ function chooseSpeech() {
   });
   const note = el("p",{className:"panel-hint",role:"status"});
   const refresh = el("button",{type:"button",className:"panel-button",textContent:"기기 음성 다시 확인"});
+  const status = el("p",{className:"panel-hint",role:"status",
+    textContent:"속도와 음성 선택은 이 기기에 자동 저장됩니다."});
+  const rate = el("select",{"aria-label":"재생 속도"},speechRates.map(n=>
+    el("option",{value:String(n),textContent:n===1 ? "1배 · 기본" : n+"배"})));
+  rate.value = String(speechSettings.rate);
+  const selectors = {ko:el("select",{"aria-label":"한국어 음성"}),
+    orig:el("select",{"aria-label":"중국어 음성"})};
+  const row = (title,control)=>el("label",{className:"speech-setting"},[title,control]);
+  const settings = el("div",{className:"speech-settings"},[
+    row("재생 속도",rate),row("한국어 음성",selectors.ko),row("중국어 음성",selectors.orig),status
+  ]);
+  function change(field,value) {
+    status.textContent = saveSpeechSetting(field,value)
+      ? "이 기기에 저장했습니다." : "저장할 수 없어 이 창을 사용하는 동안만 적용됩니다.";
+    update();
+  }
+  rate.onchange = ()=>change("rate",Number(rate.value));
+  for (const [field,select] of Object.entries(selectors)) {
+    select.onchange = ()=>change(field,select.value);
+  }
   function update() {
-    const {options} = speechOptions(paragraph);
+    const {options,tracks} = speechOptions(paragraph);
+    for (const [field,select] of Object.entries(selectors)) {
+      const {voices,unavailable} = tracks[field];
+      const title = !voices.length ? "기기 음성 없음" : "자동 선택";
+      const fallback = unavailable && voices.length
+        ? [el("option",{value:speechSettings[field],disabled:true,textContent:"저장 음성 없음 · 자동"})] : [];
+      select.replaceChildren(el("option",{value:"",textContent:title}),...fallback,
+        ...voices.map(v=>el("option",{value:voiceKey(v),textContent:voiceLabel(v)})));
+      select.value = voices.length ? speechSettings[field] : "";
+      select.disabled = !voices.length;
+    }
     options.forEach(({reason,queue},i) => {
       buttons[i].disabled = !!reason;
       buttons[i].lastChild.textContent = reason || queue.map(t =>
-        t.language + " · " + (t.voice.name || t.voice.lang) + " (" + t.voice.lang + ")").join(" → ");
+        t.language + " · " + voiceLabel(t.voice)).join(" → ");
     });
     note.textContent = options.some(o => o.queue.some(t => t.text && !t.voice))
       ? "기기 설정에서 필요한 음성을 설치한 뒤 다시 확인해 주세요. 온라인 음성은 사용하지 않습니다."
@@ -1122,7 +1179,7 @@ function chooseSpeech() {
   }
   refresh.onclick = update;
   box.append(el("p",{className:"panel-hint",textContent:"한문은 중국어 발음으로 읽습니다. 한국식 한자 독음과 다릅니다."}),
-    ...buttons,note,refresh);
+    ...buttons,settings,note,refresh);
   update();
   openPanel((index+1)+"문단 듣기",box);
   const engine = window.speechSynthesis;
@@ -1143,7 +1200,8 @@ function listenParagraph(mode="ko",index) {
   const {queue,reason} = options.find(o => o.id === mode);
   if (reason) return speechHint(reason);
 
-  const session = narration = {engine,index,mode,paused:false,next:speakNext};
+  const session = narration = {engine,index,mode,paused:false,next:speakNext,
+    timeout:90000 / Math.min(1,speechSettings.rate)};
   const fail = session.fail = () => {
     if (session !== narration) return;
     stopNarration();
@@ -1175,6 +1233,7 @@ function listenParagraph(mode="ko",index) {
       rest = rest.slice(end).trimStart();
       part.voice = voice;
       part.lang = voice.lang;
+      part.rate = speechSettings.rate;
       part.onerror = () => { if (session.part === part) fail(); };
       part.onend = () => {
         if (session !== narration || session.part !== part) return;
@@ -1183,7 +1242,7 @@ function listenParagraph(mode="ko",index) {
         if (!rest && !queue.length) return stopNarration(false);
         speakNext();
       };
-      session.timer = setTimeout(fail, 90000);
+      session.timer = setTimeout(fail, session.timeout);
       engine.speak(part);
     } catch { fail(); }
   }

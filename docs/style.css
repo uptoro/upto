@@ -292,3 +292,15 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
   #reader-dock #audio-track { flex:1.25; }
   #audio-track button { padding-inline:3px; font-size:12px; }
 }
+
+.speech-settings { margin:12px 0; padding:10px 12px; border-radius:17px; background:var(--bg); }
+.speech-setting {
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px;
+  align-items:center; padding:3px 0; font-size:14px; font-weight:600;
+}
+.speech-setting select {
+  min-width:0; width:100%; min-height:44px; padding:6px 8px; border:1px solid var(--line);
+  background:var(--card); color:var(--fg); font-size:16px; font-weight:400;
+  border-radius:13px; text-overflow:ellipsis;
+}
+.speech-settings .panel-hint { margin:6px 0 0; }

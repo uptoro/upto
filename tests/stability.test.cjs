@@ -521,7 +521,7 @@ test("stopping during Chinese prevents queued Korean and stale events",()=>{
 test("chooser refreshes installed voices, needs explicit click and releases listener",()=>{
   const {run,ctx,engine,spoken,voice,chinese,el}=bilingualContext();
   let changed,closed,box;
-  ctx.document.createElement=()=>({append(...kids){this.lastChild=kids.at(-1);this.children=kids},setAttribute(){}});
+  ctx.document.createElement=()=>({append(...kids){this.lastChild=kids.at(-1);this.children=(this.children||[]).concat(kids)},replaceChildren(...kids){this.children=kids},setAttribute(){}});
   ctx.show=(_,content)=>box=content;
   engine.addEventListener=(_,fn)=>changed=fn;
   engine.removeEventListener=(_,fn)=>{assert.equal(fn,changed);changed=null};
@@ -625,4 +625,65 @@ test("stop during pause clears the engine before another play and ignores old en
   assert.equal(spoken.length,2);
   spoken[1].onend();
   assert.equal(run("narration"),null);
+});
+
+test("saved local voices and speed apply to every bilingual chunk after reload",()=>{
+  const {run,ctx,engine,spoken,voice,chinese,store}=bilingualContext();
+  ctx.k={lang:"ko-KR",name:"K2",voiceURI:"k2",localService:true};
+  ctx.z={lang:"zh-CN",name:"Z2",voiceURI:"z2",localService:true};
+  engine.getVoices=()=>[voice,ctx.k,chinese,ctx.z];
+  store.set("favorites",'["heart"]');
+  run('saveSpeechSetting("ko",voiceKey(k));saveSpeechSetting("orig",voiceKey(z));saveSpeechSetting("rate",1.25)');
+  assert.equal(store.get("favorites"),'["heart"]');
+  assert.equal(store.size,2);
+  run('Object.assign(speechSettings,{ko:"",orig:"",rate:1});Object.assign(speechSettings,readSpeechSettings());current.paragraphs[1].orig="文".repeat(180);listenParagraph("both")');
+  spoken[0].onend();spoken[1].onend();spoken[2].onend();
+  assert.deepEqual(spoken.map(p=>p.voice),[ctx.z,ctx.z,ctx.k]);
+  assert.deepEqual(spoken.map(p=>p.rate),[1.25,1.25,1.25]);
+});
+test("missing preferred voice falls back locally, keeps preference and recovers on return",()=>{
+  const {run,ctx,engine,voice,spoken}=audioContext();
+  ctx.preferred={name:"Other",lang:"ko-KR",localService:false};
+  engine.getVoices=()=>[ctx.preferred,voice];
+  run('saveSpeechSetting("ko",voiceKey(preferred));listenParagraph()');
+  assert.equal(spoken[0].voice,voice);
+  spoken[0].onend();
+  ctx.preferred.localService=true;
+  run("listenParagraph()");
+  assert.equal(spoken[1].voice,ctx.preferred);
+  spoken[1].onend();
+});
+test("malformed and out of range saved values use safe defaults",()=>{
+  const {run,store}=audioContext();
+  for (const value of ['{','null','{"rate":99,"ko":true,"orig":2}','{"rate":"1.5"}']) {
+    store.set("sutraSpeechSettings",value);
+    assert.deepEqual({...run("readSpeechSettings()")},{rate:1,ko:"",orig:""});
+  }
+});
+test("blocked storage still allows a slower session and an extended watchdog",()=>{
+  const {run,ctx,spoken}=audioContext();
+  ctx.localStorage.setItem=()=>{throw Error("full")};
+  assert.equal(run('saveSpeechSetting("rate",0.6)'),false);
+  run("listenParagraph()");
+  assert.equal(spoken[0].rate,0.6);
+  assert.equal(run("narration.timeout"),150000);
+  spoken[0].onend();
+});
+test("settings panel lists matching local voices only and does not autoplay on changes",()=>{
+  const {run,ctx,engine,el,voice,chinese,spoken,store}=bilingualContext();
+  let box;
+  ctx.document.createElement=()=>({append(...kids){this.lastChild=kids.at(-1);this.children=(this.children||[]).concat(kids)},
+    replaceChildren(...kids){this.children=kids},setAttribute(){}});
+  ctx.show=(_,content)=>box=content;
+  el.addEventListener=()=>{};
+  engine.getVoices=()=>[voice,chinese,{lang:"ko",localService:false},{lang:"en",localService:true}];
+  run("openPanel=show;chooseSpeech()");
+  const [rate,ko,zh]=box.children[4].children.map(row=>row.lastChild);
+  assert.equal(ko.children.length,2);
+  assert.equal(zh.children.length,2);
+  rate.value="1.5";rate.onchange();
+  ko.value=ko.children[1].value;ko.onchange();
+  zh.value=zh.children[1].value;zh.onchange();
+  assert.deepEqual(JSON.parse(store.get("sutraSpeechSettings")),{rate:1.5,ko:ko.value,orig:zh.value});
+  assert.equal(spoken.length,0);
 });
