@@ -1010,6 +1010,9 @@ test("full backup round trip restores both position formats, favorites, settings
   assert.equal(run('bookmarks("my-1").length'),1);
   assert.equal(run('readingMode()'),"page");
   assert.equal(run('restorePlan(file).changes.length'),0);
+  assert.equal(run('restorePlan(file).counts.skipped'),0);
+  run('file.books.find(b=>b.id==="heart").position.offset=780');
+  assert.equal(run('restorePlan(file).counts.skipped'),1);
 });
 test("V1 restores only private folders and books, ignoring injected state",()=>{
   const {ctx,run,store}=backupEnv();

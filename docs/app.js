@@ -1530,7 +1530,11 @@ function restorePlan(data) {
       const valid=!position || (position.id===id && ["scroll","page"].includes(position.mode) &&
         inRange(position.offset,0,Number.MAX_SAFE_INTEGER) && validAnchor(position.anchor) &&
         inRange(position.progress,0,1));
-      if(!valid || (scroll!=null&&!inRange(scroll,0,Number.MAX_SAFE_INTEGER)) || old!=null || legacy!=null) counts.skipped++;
+      if(!valid || (scroll!=null&&!inRange(scroll,0,Number.MAX_SAFE_INTEGER))) counts.skipped++;
+      else if(old!=null || legacy!=null) {
+        if((position && JSON.stringify(position)!==JSON.stringify(old)) ||
+           (scroll!=null && scroll!==legacy)) counts.skipped++;
+      }
       else {
         if(position) put(POSITION_PREFIX+id,position);
         if(scroll!=null) put("scroll:"+id,scroll);
@@ -1539,7 +1543,11 @@ function restorePlan(data) {
     }
     if(audio) {
       const key=AUDIO_PREFIX+id;
-      if(!audioPoint(book,audio) || read(key)!=null || unsavedAudio.has(key)) counts.skipped++;
+      const existing=unsavedAudio.get(key) || read(key);
+      if(!audioPoint(book,audio)) counts.skipped++;
+      else if(existing!=null) {
+        if(JSON.stringify(audio)!==JSON.stringify(existing)) counts.skipped++;
+      }
       else {put(key,audio);counts.audio++;}
     }
     const key="bookmarks:"+id, list=read(key,[]), initial=list.length;
