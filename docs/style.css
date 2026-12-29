@@ -425,3 +425,10 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
   .home-intro p { font-size:12px; }
   .study-links .action-button { padding-inline:6px; font-size:12px; }
 }
+
+.daily-card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:0 14px; margin-bottom:9px; overflow-wrap:anywhere; }
+.daily-card summary { cursor:pointer; color:var(--accent); font-weight:700; font-size:14px; padding:13px 0; }
+.daily-card p { margin:0; white-space:pre-line; line-height:1.6; font-size:15px; }
+.daily-card .daily-original { font:500 18px/1.6 var(--reading-family); }
+.daily-card small { display:block; color:var(--muted); margin:8px 0 2px; }
+.daily-card button { font-weight:650; color:var(--accent); min-height:44px; text-align:left; background:none; padding:5px 0; border:0; }

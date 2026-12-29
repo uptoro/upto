@@ -581,7 +581,8 @@ function showList() {
     search.focus();
   });
   search.oninput = () => { libraryQuery = search.value; renderLibrary(results); };
-  app.append(intro, actions, el("div",{id:"home-resume"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
+  app.append(intro, actions, el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
+  updateDaily();
   renderLibrary(results);
   window.scrollTo(0, 0);
 }
@@ -684,7 +685,48 @@ function homeState(items, recent, liked) {
   return { last:byId.get(available[0]), recent:available.length,
     favorites:[...new Set(liked)].filter(id => byId.has(id)).length };
 }
+const DAY_MS=86400000;
+function koreaDay(now=Date.now()) {
+  return Math.floor((now+9*3600000)/DAY_MS);
+}
+function dailyPassage(books,day=koreaDay()) {
+  const choices=globalThis.DAILY_PASSAGES||[];
+  for(let i=0;i<choices.length;i++) {
+    const [id,key]=choices[((day+i)%choices.length+choices.length)%choices.length];
+    const book=books.find(s=>s.id===id);
+    if(!book || id.startsWith("my-") || !book.source?.includes("https://")) continue;
+    const index=inkAnchors(book).indexOf(key), p=book.paragraphs[index];
+    if(p?.orig?.trim() && p.ko.trim()) return {book,p,row:passageOutline(book)[index]};
+  }
+  return null;
+}
+let dayTimer;
+function updateDaily() {
+  clearTimeout(dayTimer);
+  const slot=$("daily-slot");
+  if(!slot) return;
+  const now=Date.now(),day=koreaDay(now);
+  dayTimer=setTimeout(updateDaily,(day+1)*DAY_MS-9*3600000-now+100);
+  if(slot.dataset.day===String(day)) return;
+  slot.dataset.day=String(day);
+  slot.replaceChildren();
+  const choice=dailyPassage(sutras,day);
+  if(!choice) return;
+  const {book,p,row}=choice;
+  const date=new Date(day*DAY_MS).toISOString().slice(5,10).replace("-",".");
+  const link=el("button",{type:"button",textContent:book.title+" · "+row.number+"문단 읽기 ›"});
+  link.onclick=()=>openSutra(book.id,row,"오늘의 구절");
+  const card=el("details",{className:"daily-card",open:store.get("dailyExpanded",true)!==false},[
+    el("summary",{textContent:"오늘의 경전 구절 · "+date}),
+    el("p",{className:"daily-original",textContent:p.orig}),
+    el("small",{textContent:"앱 자체 풀이"}),el("p",{textContent:p.ko}),link
+  ]);
+  card.ontoggle=()=>{if(card.isConnected) try {store.set("dailyExpanded",card.open);} catch {}};
+  slot.append(card);
+}
 function updateHome(q, recent, liked) {
+  const daily=$("daily-slot");
+  if(daily) daily.hidden=!!q || libraryTab!=="all";
   const home = homeState(sutras, recent, liked);
   const slot = $("home-resume");
   slot.replaceChildren();
@@ -987,7 +1029,7 @@ function rememberOpened(id) {
   try { store.set("last", id); rememberRecent(id); }
   catch (error) { console.warn("최근 읽기 저장 실패:", error); }
 }
-function openSutra(id,sharedRow=null) {
+function openSutra(id,sharedRow=null,origin="공유 구절") {
   stopNarration();
   const s = sutras.find((x) => x.id === id);
   if (!s) return;
@@ -1038,7 +1080,7 @@ function openSutra(id,sharedRow=null) {
     previewAnchor={block,offset:0};
     restorePosition({id,mode:"anchor",anchor:previewAnchor});
     markParagraph(block);
-    toast("공유 구절 · "+sharedRow.number+"문단");
+    toast(origin+" · "+sharedRow.number+"문단");
   } else restorePosition(saved || legacy);
 }
 
@@ -1790,6 +1832,7 @@ const inRange = (v,min,max) => Number.isFinite(v) && v>=min && v<=max;
 const record = v => v && typeof v==="object" && !Array.isArray(v);
 const strings = v => Array.isArray(v) && v.every(x=>typeof x==="string");
 const settingChecks = {
+  dailyExpanded:v=>typeof v==="boolean",
   [PRESET_KEY]:v=>record(v) && typeof v.active==="string" &&
     (v.active==="personal" || Object.hasOwn(READING_PRESETS,v.active)) && record(v.custom) && Object.entries(v.custom).every(([id,p])=>
       Object.hasOwn(READING_PRESETS,id) && record(p) && settingChecks.fs(p.fs) &&
@@ -2339,7 +2382,7 @@ window.addEventListener("pagehide", flushPosition);
 window.addEventListener("pageshow", scheduleLayoutRestore);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") { stopNarration(); flushPosition(); }
-  else scheduleLayoutRestore();
+  else {scheduleLayoutRestore();updateDaily();}
 });
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 

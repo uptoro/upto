@@ -1432,3 +1432,42 @@ test("notebook panel exports every filtered page only on request and handles emp
   search.oninput();
   assert.equal(save.disabled,true);
 });
+
+function dailyFixture(){
+  const env=appContext();
+  vm.runInContext(fs.readFileSync(path.join(root,"docs/daily.js"),"utf8"),env.ctx);
+  return env;
+}
+test("daily passage cycles through distinct unchanged pairs with sources",()=>{
+  const {run}=dailyFixture(), pairs=new Set();
+  for(let i=0;i<run("DAILY_PASSAGES.length");i++) {
+    const {book,p,row}=run("dailyPassage(data,"+i+")");
+    assert.equal(p,book.paragraphs[row.number-1]);
+    assert.ok(book.source.includes("https://") && p.ko && p.orig);
+    pairs.add(book.id+"/"+row.number);
+  }
+  assert.equal(pairs.size,run("DAILY_PASSAGES.length"));
+});
+test("Korean date changes at midnight, independent of list and personal books",()=>{
+  const {run,store}=dailyFixture();
+  assert.equal(run('koreaDay(Date.parse("2026-12-30T15:00:00Z"))-koreaDay(Date.parse("2026-12-30T14:59:59Z"))'),1);
+  assert.ok(run('dailyPassage(data,31).p===dailyPassage([{...data[0],id:"my-test"},...data.slice().reverse()],31).p'));
+  assert.equal(run('dailyPassage([{...data[0],id:"my-test"}],0)'),null);
+  assert.equal(run('dailyPassage([{...data[0],paragraphs:[{ko:"modified",orig:"字"}]}],0)'),null);
+  assert.equal(store.size,0);
+});
+test("daily passage source is available offline with its matched shell",async()=>{
+  const h=swHarness();
+  await h.lifecycle("install");h.setOffline(true);
+  const path=html.match(/src="(daily\.js\?v=\d+)"/)[1];
+  assert.equal(await (await h.request(path)).text(),"asset "+path);
+});
+test("collapsed daily card preference survives backup and respects existing values",()=>{
+  const a=backupEnv(),b=backupEnv();
+  a.run('store.set("dailyExpanded",false)');
+  b.ctx.file=JSON.parse(a.run('JSON.stringify(fullBackup())'));
+  b.run('applyBackup(restorePlan(file))');
+  assert.equal(b.run('store.get("dailyExpanded")'),false);
+  b.run('store.set("dailyExpanded",true);applyBackup(restorePlan(file))');
+  assert.equal(b.run('store.get("dailyExpanded")'),true);
+});
