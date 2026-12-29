@@ -1471,3 +1471,51 @@ test("collapsed daily card preference survives backup and respects existing valu
   b.run('store.set("dailyExpanded",true);applyBackup(restorePlan(file))');
   assert.equal(b.run('store.get("dailyExpanded")'),true);
 });
+
+test("reading targets cover all scriptures for 7, 14 and 30 days with explicit short-book review",()=>{
+  const {run}=appContext();
+  assert.ok(run(`data.every(book=>[7,14,30].every(days=>{
+    const size=book.paragraphs.length;
+    let last=0;
+    for(let d=1;d<=days;d++){
+      const r=planRange({size,days},d);
+      if(r.review!==(d>size) || r.first<1 || r.last>size || r.last<r.first) return false;
+      if(!r.review) {if(r.first!==last+1)return false;last=r.last;}
+    }
+    return last===size;
+  }))`));
+});
+test("plans are manual, reject future completions and keep other reading state",()=>{
+  const {run,store}=backupEnv();
+  store.set("readingPosition:heart",'{"offset":42}');
+  run('createPlan(data[0],7);const p=readPlans()[0]');
+  assert.equal(run("p.done.length"),0);
+  assert.throws(()=>run("createPlan(data[0],14)"));
+  assert.throws(()=>run("setPlanDay(p,2,true)"));
+  run("setPlanDay(p,1,true);setPlanDay(p,1,true)");
+  assert.equal(run("readPlans()[0].done.length"),1);
+  run("setPlanDay(p,1,false)");
+  assert.equal(run("readPlans()[0].done.length"),0);
+  assert.equal(store.get("readingPosition:heart"),'{"offset":42}');
+});
+test("reading plan v2 restore unions checked days and accepts legacy files",()=>{
+  const a=backupEnv(),b=backupEnv();
+  a.run('store.set(PLAN_KEY,[{book:"heart",start:koreaDay()-2,size:data[0].paragraphs.length,days:14,done:[1]}])');
+  b.ctx.file=JSON.parse(a.run("JSON.stringify(fullBackup())"));
+  b.run('applyBackup(restorePlan(file));setPlanDay(readPlans()[0],2,true);file.plans[0].done=[3];applyBackup(restorePlan(file))');
+  assert.equal(b.run('readPlans()[0].done.join()'),"1,2,3");
+  assert.equal(b.run('restorePlan(file).changes.length'),0);
+  assert.throws(()=>b.run("file.plans[0].days=3;restorePlan(file)"));
+  assert.equal(b.run("delete file.plans;restorePlan(file).counts.plans"),0);
+});
+test("private plan backup keeps matching personal book and failed check does not change progress",()=>{
+  const a=backupEnv(),b=backupEnv();
+  a.ctx.file=backupFixture();
+  a.run("applyBackup(restorePlan(file));createPlan(file.personal[0],30)");
+  b.ctx.file=JSON.parse(a.run("JSON.stringify(fullBackup())"));
+  b.run('applyBackup(restorePlan(file))');
+  assert.equal(b.run("readPlans()[0].book"),"my-1");
+  b.ctx.localStorage.setItem=()=>{throw Error("quota")};
+  assert.throws(()=>b.run("setPlanDay(readPlans()[0],1,true)"));
+  assert.equal(b.run("readPlans()[0].done.length"),0);
+});
