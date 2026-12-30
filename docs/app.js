@@ -1693,6 +1693,13 @@ function showOutline() {
     const glossary=el("button",{type:"button",className:"panel-button related-open",textContent:"이 경전의 불교 용어"});
     glossary.onclick=()=>showGlossary(book);box.append(glossary);
   }
+  const guides=typeof bookGuides==="function"?bookGuides(current):[];
+  if(guides.length) {
+    const book=current;
+    const button=el("button",{type:"button",className:"panel-button related-open",textContent:"쉬운 해설 · "+guides.length+"개"});
+    button.onclick=()=>showGuides(book,guides);
+    box.append(button);
+  }
   box.append(form,ink.bar,el("div",{className:"memo-line"},[ink.status,memos]),list);
   openPanel("경전 목차",box);
   $("panel").scrollTop=0;
