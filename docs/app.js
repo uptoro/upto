@@ -476,14 +476,29 @@ function movePage(direction) {
   }
 }
 
+// Compare by ID, so list sorting and new books do not affect existing anchors.
+function preservesCatalog(previous, list) {
+  const incoming = new Map(list.map(book => [book.id, book]));
+  return previous.every(book => {
+    const next = incoming.get(book.id);
+    if (!next || next.group !== book.group || next.paragraphs.length < book.paragraphs.length) return false;
+    const source = book.source || "", updated = next.source || "";
+    if (source !== updated && !(next.paragraphs.length > book.paragraphs.length &&
+        updated.startsWith(source + "\n") && updated.slice(source.length).trim())) return false;
+    return book.paragraphs.every((p,i) => p.ko === next.paragraphs[i].ko &&
+      (p.orig || "") === (next.paragraphs[i].orig || ""));
+  });
+}
 function validateBuiltinSutras(list) {
   const ids = new Set();
   if (!Array.isArray(list) || !list.length) throw Error("경전 목록이 비어 있거나 형식이 올바르지 않습니다.");
   for (const s of list) {
     if (!s || typeof s.id !== "string" || !s.id.trim() || s.id.startsWith("my-") || ids.has(s.id) ||
-        typeof s.title !== "string" || !s.title.trim() || typeof s.group !== "string" ||
+        typeof s.title !== "string" || !s.title.trim() || typeof s.group !== "string" || !s.group.trim() ||
+        (s.source != null && typeof s.source !== "string") ||
         !Array.isArray(s.paragraphs) || !s.paragraphs.length ||
-        !s.paragraphs.every(p => p && typeof p.ko === "string" && (p.orig == null || typeof p.orig === "string"))) {
+        !s.paragraphs.every(p => p && typeof p.ko === "string" && (p.orig == null || typeof p.orig === "string") &&
+          (p.ko.trim() || p.orig?.trim()))) {
       throw Error("경전 목록 검증에 실패했습니다.");
     }
     ids.add(s.id);
@@ -504,9 +519,8 @@ async function refreshList() {
   try {
     const { list, offline } = await loadBuiltinSutras("data/sutras.json?refresh=" + Date.now());
     if (request !== refreshRequest) return;
-    const incoming = new Map(list.map(item => [item.id,item.paragraphs.length]));
-    if (sutras.some(item => !item.id.startsWith("my-") && (!incoming.has(item.id) || incoming.get(item.id)<item.paragraphs?.length))) {
-      toast("누락된 경전이 있어 기존 목록을 유지합니다.");
+    if (!preservesCatalog(sutras.filter(item => !item.id.startsWith("my-")), list)) {
+      toast("경전 누락 또는 기존 내용 변경이 있어 현재 목록을 유지합니다.");
       return;
     }
     sutras = list.concat(store.get("mySutras", []));
