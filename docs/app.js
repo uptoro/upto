@@ -2247,6 +2247,16 @@ function backupRead(key,fallback) {
   const raw=localStorage.getItem(key);
   return raw===null ? fallback : JSON.parse(raw);
 }
+// Optional v2 provenance: only fingerprints, never duplicate built-in text.
+function backupBasis(book) {
+  const source=book.source??(book.id.startsWith("my-")?"사용자가 직접 추가한 경전입니다.":"");
+  return inkAnchors(book).join("|")+"/"+inkAnchors({paragraphs:[{ko:source}]})[0];
+}
+function backupFileInfo(data) {
+  const date=typeof data.createdAt==="string"?new Date(data.createdAt):null;
+  return "백업 형식 v"+data.version+(typeof data.appVersion==="string"&&/^v\d+$/.test(data.appVersion)?" · 앱 "+data.appVersion:"")+
+    (date&&Number.isFinite(date.getTime())?" · 생성 "+date.toLocaleString("ko-KR"):"");
+}
 function fullBackup() {
   const read=backupRead;
   const personal=read("mySutras",[]), folders=read("myFolders",[]);
@@ -2255,7 +2265,9 @@ function fullBackup() {
     const value=read(key);
     if(value!==undefined) settings[key]=value;
   }
-  const ids=new Set([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>s.id));
+  const known=[...sutras.filter(s=>!s.id.startsWith("my-")),...personal];
+  const catalogBasis=Object.fromEntries(known.map(book=>[book.id,backupBasis(book)]));
+  const ids=new Set(known.map(s=>s.id));
   // Include progress for built-ins even when their catalog is temporarily offline.
   for(let i=0;i<localStorage.length;i++) {
     const id=localStorage.key(i)?.match(/^(?:readingPosition|scroll|bookmarks|highlights|memos|audioPosition):(.+)$/)?.[1];
@@ -2271,7 +2283,9 @@ function fullBackup() {
     if(position || scroll!=null || bookmarks.length || audio || highlights.length || memos.length)
       books.push({id,position,scroll,bookmarks,audio,highlights,memos});
   }
-  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),personal,folders,plans:readPlans(),history:readReadingHistory(),
+  const version=$("app-version")?.textContent;
+  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),
+    ...(/^v\d+$/.test(version||"")?{appVersion:version}:{}),catalogBasis,personal,folders,plans:readPlans(),history:readReadingHistory(),
     favorites:read("favorites",[]),recent:read("recentSutras",[]),last:read("last",null),settings,books};
 }
 function checkBackup(ok) {
@@ -2323,18 +2337,31 @@ function restorePlan(data) {
   }
   if(counts.folders) put("myFolders",folders);
   if(counts.personal) put("mySutras",personal);
-  const plan={changes,before,counts,personal};
+  const plan={changes,before,counts,personal,pendingAudio:new Map()};
   if(data.version===1) return plan;
   checkBackup(strings(data.favorites) && strings(data.recent) && (data.last===null||typeof data.last==="string") &&
     record(data.settings) && Array.isArray(data.books));
   const usable=id=>known.has(id)&&!blocked.has(id);
+  const basis=data.catalogBasis;
+  checkBackup(basis===undefined || (record(basis)&&Object.values(basis).every(v=>typeof v==="string"&&v.length>0)));
+  counts.unmatched=0;
+  // Old v2 files remain compatible; new exports must match the same content.
+  const matches=new Map();
+  function compatible(id) {
+    if(!usable(id)) return false;
+    if(basis===undefined) return true;
+    if(!matches.has(id)) matches.set(id,Object.hasOwn(basis,id)&&basis[id]===backupBasis(known.get(id)));
+    if(matches.get(id)) return true;
+    counts.unmatched++;
+    return false;
+  }
   if(data.history!==undefined){
     checkBackup(validReadingHistory(data.history));
     const items=read(HISTORY_KEY,[]);
     checkBackup(validReadingHistory(items));
     const map=new Map(items.map(r=>[JSON.stringify([r.book,r.day]),r]));
     for(const r of data.history){
-      if(!usable(r.book)){counts.skipped++;continue;}
+      if(!compatible(r.book)){counts.skipped++;continue;}
       const key=JSON.stringify([r.book,r.day]),old=map.get(key);
       if(!old || old.progress<r.progress){map.set(key,{book:r.book,day:r.day,progress:r.progress});counts.history++;}
     }
@@ -2345,7 +2372,7 @@ function restorePlan(data) {
     const items=read(PLAN_KEY,[]);
     checkBackup(Array.isArray(items)&&items.every(validPlan));
     for(const p of data.plans) {
-      if(!usable(p.book)||known.get(p.book).paragraphs.length!==p.size) {counts.skipped++;continue;}
+      if(!compatible(p.book)||known.get(p.book).paragraphs.length!==p.size) {counts.skipped++;continue;}
       const old=items.find(x=>planKey(x)===planKey(p));
       if(!old) {items.push(p);counts.plans++;continue;}
       if(old.size!==p.size) {counts.skipped++;continue;}
@@ -2378,7 +2405,7 @@ function restorePlan(data) {
     checkBackup(typeof row?.id==="string" && !handled.has(row.id) && Array.isArray(row.bookmarks));
     const {id,position,scroll,audio}=row;
     handled.add(id);
-    if(!usable(id)) {counts.skipped++;continue;}
+    if(!compatible(id)) {counts.skipped++;continue;}
     const book=known.get(id);
     const blocks=book.paragraphs.flatMap(p=>p.orig?[p.ko,p.orig]:[p.ko]);
     if(book.source) blocks.push(book.source);
@@ -2402,7 +2429,10 @@ function restorePlan(data) {
     }
     if(audio) {
       const key=AUDIO_PREFIX+id;
-      const existing=unsavedAudio.get(key) || read(key);
+      const pending=unsavedAudio.get(key);
+      const saved=read(key);
+      plan.pendingAudio.set(key,JSON.stringify(pending??null));
+      const existing=pending || saved;
       if(!audioPoint(book,audio)) counts.skipped++;
       else if(existing!=null) {
         if(JSON.stringify(audio)!==JSON.stringify(existing)) counts.skipped++;
@@ -2471,8 +2501,10 @@ function restorePlan(data) {
   }
   return plan;
 }
-function applyBackup({changes,before}) {
+function applyBackup({changes,before,pendingAudio=new Map()}) {
   const written=[];
+  for(const [key,raw] of pendingAudio) if(JSON.stringify(unsavedAudio.get(key)??null)!==raw)
+    throw Error("이어듣기 기록이 변경되었습니다. 파일을 다시 선택해 주세요.");
   for(const [key,raw] of before) if(localStorage.getItem(key)!==raw)
     throw Error("서재가 변경되었습니다. 파일을 다시 선택해 주세요.");
   try {
@@ -2494,7 +2526,7 @@ function exportBackup() {
   try {
     const data=fullBackup();
     restorePlan(data);
-    downloadText("경전-전체백업-"+data.createdAt.slice(0,10)+".json",JSON.stringify(data),"application/json");
+    downloadText("경전-전체백업-v2-"+data.createdAt.replace(/[:.]/g,"-")+".json",JSON.stringify(data),"application/json");
   } catch { alert("전체 백업을 만들지 못했습니다. 기기 저장소와 서재 데이터를 확인해 주세요."); }
 }
 async function restoreBackup(file) {
@@ -2503,6 +2535,8 @@ async function restoreBackup(file) {
     const plan=restorePlan(data), c=plan.counts;
     const summary=el("div",{className:"backup-preview"});
     const hint=textContent=>el("p",{className:"panel-hint",textContent});
+    summary.append(hint(backupFileInfo(data)));
+    if(data.version===2) summary.append(hint(data.catalogBasis===undefined?"이전 v2 백업은 본문 식별값이 없어 위치·문단 호환성만 확인합니다.":"본문 식별값이 일치하지 않는 읽기·학습 기록 "+c.unmatched+"건은 제외합니다. 원본 백업은 변경하지 않습니다."));
     summary.append(hint(data.version===1?"이전 형식의 파일에는 개인 경전과 폴더만 들어 있습니다.":"전체 백업 v2에서 새로 추가할 항목입니다."));
     for(const [label,count] of [["개인 경전",c.personal],["폴더",c.folders],["즐겨찾기",c.favorites],
       ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["책갈피 복습 갱신",c.reviews],["형광펜",c.highlights],["개인 메모",c.memos],["읽기 계획",c.plans],["독서 기록",c.history],["설정",c.settings]]) {
