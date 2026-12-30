@@ -76,7 +76,8 @@ function showTopics() {
         el("small",{textContent:row.preview})]);
       jump.onclick=()=>{$("panel").close();openSutra(book.id,row,"주제 탐색");};
       const link=el("a",{href:source,target:"_blank",rel:"noopener noreferrer","aria-label":book.title+" 수록 출처 확인 (새 창)",textContent:(source.includes("/heje?")?"경전 해제":source.includes("cbetaonline.")?"CBETA":"동국대 불교학술원")+" ↗"});
-      list.append(el("div",{className:"topic-result"},[jump,link]));
+      const guide=typeof guideFor==="function" && guideFor(book,index);
+      list.append(el("div",{className:"topic-result"},guide?[jump,link,guideDetails(guide)]:[jump,link]));
     }
   }
   select.onchange=render;
