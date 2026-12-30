@@ -1886,3 +1886,51 @@ test("offline restart serves byte-identical release files from the installed wor
     assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes),file);
   }
 });
+
+function sectionContext(){
+  const env=appContext();
+  env.run(fs.readFileSync(path.join(root,"docs/sections.js"),"utf8"));
+  return env;
+}
+test("section ranges cover every paragraph without inventing chapters or mixing editions",()=>{
+  const {run,ctx}=sectionContext();
+  for(const b of data){
+    ctx.b=b;
+    const parts=run("bookSections(b)");
+    assert.deepEqual(Array.from(parts).flatMap(p=>Array.from({length:p.end-p.start+1},(_,i)=>p.start+i)),b.paragraphs.map((_,i)=>i+1),b.id);
+  }
+  assert.deepEqual(Array.from(run('bookSections(data.find(b=>b.id==="golden-light-sutra")).map(p=>p.start)')),[1,8,17,18]);
+  assert.equal(run('bookSections(data.find(b=>b.id==="ksitigarbha-vow"))[1].start'),13);
+  assert.equal(run('bookSections({id:"my-a",paragraphs:[{ko:"제1품에서는 설명을 시작한다."},{ko:"한 줄"}]})[0].label'),"문단");
+  assert.equal(run('bookSections({id:"my-a",paragraphs:[{ko:"서두"},{ko:"제2장\\n한 줄"}]})[1].start'),2);
+});
+test("section filter and original-text jump retain canonical paragraph numbers",()=>{
+  const {run,ctx}=sectionContext();
+  ctx.document.createElement=()=>({children:[],append(...nodes){this.children.push(...nodes)},setAttribute(){}});
+  ctx.lines=Array.from({length:17},()=>({querySelector:()=>null}));
+  run('const book=data.find(b=>b.id==="ksitigarbha-vow"),box=el("div");textView="orig";sectionPicker(book,data,box,{children:lines},passageOutline(book),0,n=>globalThis.target=n);const [pick,go]=box.children[0].children;pick.value="13";pick.onchange();go.onclick()');
+  assert.equal(ctx.lines.filter(x=>!x.hidden).length,5);
+  assert.equal(ctx.target,25);
+  run('pick.value="";pick.onchange()');
+  assert.ok(ctx.lines.every(x=>!x.hidden));
+});
+test("extended paired verses preserve old backups, plans, and source bookmarks",()=>{
+  const {run}=appContext();
+  run('sutras=data;const pair=data.find(b=>b.id==="dhammapada-pair")');
+  assert.equal(run("extendedPair(pair)"),true);
+  assert.equal(run("editionFits(pair,2)"),true);
+  assert.equal(run('extendedPair({...pair,source:"changed"})'),false);
+  assert.equal(run('normalizeStored("bookmarks:"+pair.id,[{anchor:{block:4,offset:3}}])[0].anchor.block'),run('pair.paragraphs.reduce((n,p)=>n+(p.orig?2:1),0)'));
+  assert.equal(run('normalizeStored("bookmarks:"+pair.id,[{pairExtended:true,anchor:{block:4,offset:3}}])[0].anchor.block'),4);
+  run('const file=fullBackup();file.catalogBasis[pair.id]=PAIR_V97;file.books=[{id:pair.id,bookmarks:[{id:"a",snippet:"출처",date:1,anchor:{block:4,offset:3}}]}]');
+  assert.equal(run("restorePlan(file).counts.marks"),1);
+});
+
+test("same IDs with fewer paragraphs cannot roll back offline chapters",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  const stale=data.map(b=>b.id==="dhammapada-pair"?{...b,paragraphs:b.paragraphs.slice(0,2)}:b);
+  h.network.set(h.key("data/sutras.json"),Response.json(stale));
+  const res=await h.request("data/sutras.json");
+  assert.equal(res.headers.get("X-Sutra-Offline"),"1");
+  assert.deepEqual(await res.json(),data);
+});

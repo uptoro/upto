@@ -1,5 +1,5 @@
-const CACHE = "sutra-v97";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=97", "app.js?v=97", "daily.js?v=97", "topics.js?v=97", "glossary.js?v=97", "guides.js?v=97", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v98";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=98", "app.js?v=98", "daily.js?v=98", "topics.js?v=98", "glossary.js?v=98", "guides.js?v=98", "sections.js?v=98", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -19,8 +19,8 @@ function isSutraList(list) {
 }
 const olderRelease = name => /^sutra-v\d+$/.test(name) && Number(name.slice(7)) < Number(CACHE.slice(7));
 function missingEntries(old, list) {
-  const ids = new Set(list.map(item => item.id));
-  return isSutraList(old) && old.some(item => !ids.has(item.id));
+  const sizes = new Map(list.map(item => [item.id,item.paragraphs.length]));
+  return isSutraList(old) && old.some(item => (sizes.get(item.id)||0)<item.paragraphs.length);
 }
 self.addEventListener("install", e => e.waitUntil((async () => {
   const cache = await caches.open(CACHE);
@@ -35,6 +35,7 @@ self.addEventListener("install", e => e.waitUntil((async () => {
           !html.includes('daily.js?v=' + VERSION + '"') ||
           !html.includes('topics.js?v=' + VERSION + '"') ||
           !html.includes('guides.js?v=' + VERSION + '"') ||
+          !html.includes('sections.js?v=' + VERSION + '"') ||
           !html.includes('glossary.js?v=' + VERSION + '"') ||
           !html.includes('>v' + VERSION + '<')) throw Error("Release shell version mismatch");
     }
@@ -142,5 +143,5 @@ self.addEventListener("fetch", e => {
   const path = url.pathname.slice(SCOPE.pathname.length);
   if (path === "data/sutras.json") e.respondWith(readData(request));
   else if (request.mode === "navigate" && (path === "" || path === "index.html")) e.respondWith(readNavigation(request));
-  else if (["daily.js", "topics.js", "app.js", "glossary.js", "guides.js", "style.css", "icon.svg", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
+  else if (["daily.js", "topics.js", "app.js", "glossary.js", "guides.js", "sections.js", "style.css", "icon.svg", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
 });
