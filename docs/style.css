@@ -481,3 +481,5 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .glossary-card h3 { color:var(--accent); font-size:17px; margin:0 0 5px; }
 .glossary-card p { font-size:14px; line-height:1.55; margin:0; }
 .glossary-card .topic-result:last-child { border-bottom:0; padding-bottom:0; }
+.glossary-card .glossary-note { margin-top:8px; color:var(--muted); }
+.glossary-card > a { display:inline-flex; align-items:center; min-height:44px; color:var(--accent); font-size:14px; }

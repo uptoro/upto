@@ -82,3 +82,22 @@ test('glossary asset is version-matched, precached and routed; UI integration gu
   assert.match(app,/typeof showGlossary==="function"/);
   assert.match(app,/typeof glossaryRows==="function"/);
 });
+test('search matches the displayed book or anchor and respects the current scope',()=>{
+  const {run}=fixture();
+  assert.equal(run('glossaryRows(sutras,"반야심경").length'),2);
+  assert.equal(run('glossaryRows(sutras,"五蘊皆空").length'),2);
+  assert.equal(run('glossaryRows(sutras,"큰 자비로 위로하고","").length'),1);
+  assert.equal(run('glossaryRows(sutras,"큰 자비로 위로하고","long-agama-parinirvana").length'),0);
+});
+test('SA379 distinguishes the app wording and links directly to the comparison text',()=>{
+  const {ctx,run}=fixture();
+  ctx.el=(tag,props={},children=[])=>({tag,...props,children:[...children],append(...items){this.children.push(...items)},replaceChildren(){this.children=[]}});
+  ctx.$=()=>({});
+  ctx.passageOutline=b=>b.paragraphs.map((p,i)=>({number:i+1}));
+  ctx.openPanel=(_,box)=>ctx.box=box;
+  run('showGlossary(null,"사성제")');
+  const card=ctx.box.children[4].children[0];
+  assert.match(card.children[2].textContent,/한 문장/);
+  assert.match(card.children[3].href,/\/sa379\.html$/);
+  assert.equal(card.children.filter(c=>c.className==="topic-result").length,4);
+});

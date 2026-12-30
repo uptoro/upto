@@ -4,7 +4,7 @@ const GLOSSARY = [
   ["공","空","사물과 경험에 독립적이고 변하지 않는 고정 실체가 없다는 뜻. 아무것도 존재하지 않는다는 말은 아니다.",[
     ["heart","五蘊皆空","오온이 모두 공함","ABC_IT_K0020_T_001"],
     ["heart","空中無色","따로 고정된 실체가 없다","ABC_IT_K0020_T_001"]]],
-  ["오온","五蘊","몸과 마음의 경험을 이루는 다섯 요소: 물질(색), 느낌(수), 생각·인식(상), 의지작용(행), 의식(식).",[
+  ["오온","五蘊","몸과 마음의 경험을 물질(색), 느낌(수), 생각·인식(상), 의지 작용(행), 의식(식)의 다섯 갈래로 나눈 것.",[
     ["heart","五蘊皆空","오온이 모두 공함","ABC_IT_K0020_T_001"],
     ["heart","受想行識 亦復如是","느낌과 생각과 의지작용과 의식","ABC_IT_K0020_T_001"]]],
   ["무아","無我","오온 안에 영원하고 독립적인 자아가 없다는 가르침. 사람이 전혀 없다는 뜻과는 다르다.",[
@@ -37,9 +37,9 @@ const GLOSSARY = [
     ["sam-agama-four-truths","此苦滅道跡聖諦","괴로움의 소멸에 이르는 길이라는 거룩한 진리","ABC_IT_K0650_T_001"]]]
 ];
 function glossaryRows(books,query="",onlyBook="") {
+  if(typeof TOPIC_SOURCES==="undefined") return [];
   const needle=query.normalize("NFC").trim().toLowerCase();
   return GLOSSARY.flatMap(([term,han,meaning,refs])=>{
-    if(needle && ![term,han,meaning].some(s=>s.normalize("NFC").toLowerCase().includes(needle))) return [];
     const evidence=refs.flatMap(([id,orig,ko,sourceTag])=>{
       if(id.startsWith("my-") || id==="sample-long") return [];
       const book=books.find(b=>b.id===id);
@@ -53,17 +53,19 @@ function glossaryRows(books,query="",onlyBook="") {
     // Do not show an editorial definition if any of its reviewed references changed.
     if(evidence.length!==refs.length) return [];
     const visible=evidence.filter(r=>!onlyBook||r.book.id===onlyBook);
+    const fields=[term,han,meaning,...visible.flatMap(r=>[r.book.title,r.orig,r.ko])];
+    if(needle && !fields.some(s=>s.normalize("NFC").toLowerCase().includes(needle))) return [];
     return visible.length?[{term,han,meaning,evidence:visible}]:[];
   });
 }
-function showGlossary(book=null) {
-  const search=el("input",{type:"search",className:"panel-search",placeholder:"용어 · 한자 · 뜻 검색","aria-label":"불교 용어 검색"});
+function showGlossary(book=null,query="") {
+  const search=el("input",{type:"search",className:"panel-search",value:query,placeholder:"용어 · 한자 · 뜻 · 경전명 · 구절","aria-label":"불교 용어 검색"});
   const status=el("p",{className:"panel-hint",role:"status"});
   const list=el("div",{className:"glossary-results"});
   const scope=el("button",{type:"button",className:"panel-button",textContent:book?"전체 용어 보기":"현재 경전 용어 보기",hidden:!current});
-  scope.onclick=()=>showGlossary(book?null:current);
+  scope.onclick=()=>showGlossary(book?null:current,search.value);
   const box=el("div",{className:"glossary-panel"},[
-    el("p",{className:"panel-hint",textContent:(book?book.title+" · ":"")+"수록 원문과 앱 자체 풀이에서 확인한 학습용 용어 설명입니다. 경전 원문·번역과 구별됩니다."}),search,scope,status,list]);
+    el("p",{className:"panel-hint",textContent:(book?book.title+" · ":"")+"앱에 수록된 한문과 풀이를 바탕으로 작성한 학습용 설명입니다."}),search,scope,status,list]);
   function render() {
     list.replaceChildren();
     const rows=glossaryRows(sutras,search.value,book?.id||"");
@@ -71,17 +73,27 @@ function showGlossary(book=null) {
     for(const {term,han,meaning,evidence} of rows) {
       const card=el("section",{className:"glossary-card"},[
         el("h3",{textContent:term+" ("+han+")"}),el("p",{textContent:meaning})]);
+      const is379=evidence.some(r=>r.book.id==="sam-agama-four-truths");
+      if(is379) {
+        card.append(el("p",{className:"glossary-note",textContent:"잡아함경 제379경 대조본에서 집·멸·도는 한 문장에 이어집니다. 아래 한문은 앱에서 항목별로 나누어 풀어 쓴 문단의 일부입니다."}));
+        card.append(el("a",{href:"https://www.dhammatalks.net/suttacentral/sc2016/sc/lzh/sa379.html",target:"_blank",rel:"noopener noreferrer",textContent:"제379경 한문 대조본 ↗"}));
+      }
       for(const {book,index,orig,ko,source} of evidence) {
         const row=passageOutline(book)[index];
         const jump=el("button",{type:"button",className:"panel-button"},[
           el("strong",{textContent:book.title+" · "+row.number+"문단"}),
-          el("small",{textContent:"원문 근거: "+orig}),el("small",{textContent:"앱 풀이 근거: "+ko})]);
+          el("small",{textContent:"수록 한문 · "+orig}),el("small",{textContent:"앱 풀이 · "+ko})]);
         jump.onclick=()=>{$("panel").close();openSutra(book.id,row,"불교 용어 사전");};
         const link=el("a",{href:source,target:"_blank",rel:"noopener noreferrer","aria-label":book.title+" 수록 출처 확인 (새 창)",textContent:(source.includes("/heje?")?"경전 해제":source.includes("cbetaonline.")?"CBETA 원문":"동국대 불교학술원 원문")+" ↗"});
-        card.append(el("div",{className:"topic-result"},[jump,link]));
+        card.append(el("div",{className:"topic-result"},is379?[jump]:[jump,link]));
       }
       list.append(card);
     }
+  }
+  if(current) {
+    const back=el("button",{className:"panel-button related-open",type:"button",textContent:"목차로 돌아가기"});
+    back.onclick=showOutline;
+    box.append(back);
   }
   search.oninput=render;
   render();openPanel("불교 용어 사전",box);
