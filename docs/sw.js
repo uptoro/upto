@@ -1,5 +1,5 @@
-const CACHE = "sutra-v94";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=94", "app.js?v=94", "daily.js?v=94", "topics.js?v=94", "glossary.js?v=94", "guides.js?v=94", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v95";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=95", "app.js?v=95", "daily.js?v=95", "topics.js?v=95", "glossary.js?v=95", "guides.js?v=95", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -120,5 +120,5 @@ self.addEventListener("fetch", e => {
   const path = url.pathname.slice(SCOPE.pathname.length);
   if (path === "data/sutras.json") e.respondWith(readData(request));
   else if (request.mode === "navigate" && (path === "" || path === "index.html")) e.respondWith(readNavigation(request));
-  else if (["daily.js", "topics.js", "app.js", "glossary.js", "guides.js", "style.css", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
+  else if (["daily.js", "topics.js", "app.js", "glossary.js", "guides.js", "style.css", "icon.svg", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
 });
