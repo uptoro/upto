@@ -1,18 +1,33 @@
-const CACHE = "sutra-v100";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=100", "app.js?v=100", "daily.js?v=100", "topics.js?v=100", "glossary.js?v=100", "guides.js?v=100", "sections.js?v=100", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v101";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=101", "app.js?v=101", "daily.js?v=101", "topics.js?v=101", "glossary.js?v=101", "guides.js?v=101", "sections.js?v=101", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
 const SCOPE = new URL(self.registration.scope);
 const assetURL = path => new URL(path, SCOPE).href;
+// Compare by ID, so list sorting and new books do not affect existing anchors.
+function preservesCatalog(previous, list) {
+  const incoming = new Map(list.map(book => [book.id, book]));
+  return previous.every(book => {
+    const next = incoming.get(book.id);
+    if (!next || next.group !== book.group || next.paragraphs.length < book.paragraphs.length) return false;
+    const source = book.source || "", updated = next.source || "";
+    if (source !== updated && !(next.paragraphs.length > book.paragraphs.length &&
+        updated.startsWith(source + "\n") && updated.slice(source.length).trim())) return false;
+    return book.paragraphs.every((p,i) => p.ko === next.paragraphs[i].ko &&
+      (p.orig || "") === (next.paragraphs[i].orig || ""));
+  });
+}
 function isSutraList(list) {
   if (!Array.isArray(list) || !list.length) return false;
   const ids = new Set();
   return list.every(s => {
     if (!s || typeof s.id !== "string" || !s.id.trim() || s.id.startsWith("my-") || ids.has(s.id) ||
-        typeof s.title !== "string" || !s.title.trim() || typeof s.group !== "string" ||
+        typeof s.title !== "string" || !s.title.trim() || typeof s.group !== "string" || !s.group.trim() ||
+        (s.source != null && typeof s.source !== "string") ||
         !Array.isArray(s.paragraphs) || !s.paragraphs.length ||
-        !s.paragraphs.every(p => p && typeof p.ko === "string" && (p.orig == null || typeof p.orig === "string"))) return false;
+        !s.paragraphs.every(p => p && typeof p.ko === "string" && (p.orig == null || typeof p.orig === "string") &&
+          (p.ko.trim() || p.orig?.trim()))) return false;
     ids.add(s.id);
     return true;
   });
@@ -44,7 +59,11 @@ self.addEventListener("install", e => e.waitUntil((async () => {
     if (!isSutraList(list)) throw Error("Invalid scripture cache");
     for (const name of (await caches.keys()).filter(olderRelease)) {
       const saved = await (await caches.open(name)).match(dataURL);
-      if (saved && missingEntries(await saved.json().catch(() => null), list)) {
+      if (!saved) continue;
+      const old = await saved.json().catch(() => null);
+      // Pre-v100 releases include the earlier SA379 source and other legacy editions.
+      if (Number(name.slice(7)) < 100 ? missingEntries(old, list) :
+          isSutraList(old) && !preservesCatalog(old, list)) {
         throw Error("Incomplete scripture release");
       }
     }
@@ -93,7 +112,7 @@ async function fetchCatalog(request) {
       const saved = await cached(dataURL);
       if (saved) {
         const old = await saved.clone().json().catch(() => null);
-        if (number < lastStored || missingEntries(old, list)) {
+        if (number < lastStored || (isSutraList(old) && !preservesCatalog(old, list))) {
           return fallback(saved);
         }
       }

@@ -1941,3 +1941,53 @@ test("SA379 archive accepts only the matching prior backup and retains its sourc
   assert.equal(run("restorePlan(file).counts.marks"),1);
   assert.equal(run('file.catalogBasis[archive.id]+="x";restorePlan(file).counts.marks'),0);
 });
+
+for (const [label,edit] of [
+  ["reordered text",b=>b.paragraphs.reverse()],
+  ["changed original plus addition",b=>{b.paragraphs[0].orig+="!";b.paragraphs.push({ko:"new"});}],
+  ["changed translation",b=>b.paragraphs[0].ko+="!"],
+  ["replaced source",b=>b.source="other"],
+  ["invalid source type",b=>b.source={}],
+  ["empty addition",b=>b.paragraphs.push({ko:" "})],
+  ["changed group",b=>b.group="other"]
+]) test("protect active and offline catalog from "+label,async()=>{
+  const incoming=structuredClone(data);
+  edit(incoming[0]);
+  const h=swHarness();await h.lifecycle("install");
+  h.network.set(h.key("data/sutras.json"),Response.json(incoming));
+  const response=await h.request("data/sutras.json");
+  assert.equal(response.headers.get("X-Sutra-Offline"),"1");
+  h.setOffline(true);
+  assert.deepEqual(await (await h.request("data/sutras.json")).json(),data);
+  const {run,store}=appContext(async()=>Response.json(incoming));
+  store.set("mySutras",'[{"id":"my-local"}]');
+  store.set("bookmarks:heart",'[{"anchor":{"block":2,"offset":1}}]');
+  const before=[...store];
+  run('sutras=data.concat(store.get("mySutras"));showList=()=>{};toast=()=>{}');
+  await run("refreshList()");
+  assert.equal(run("sutras[0]===data[0] && sutras.at(-1).id==='my-local'"),true);
+  assert.deepEqual([...store],before);
+});
+test("append and extend source, reorder book list and add a new book offline",async()=>{
+  const incoming=structuredClone(data);
+  incoming[0].paragraphs.push({ko:"new"});incoming[0].source+="\nreference";
+  incoming.push({...incoming[1],id:"new-book"});incoming.reverse();
+  const h=swHarness();await h.lifecycle("install");
+  h.network.set(h.key("data/sutras.json"),Response.json(incoming));
+  await h.request("data/sutras.json");h.setOffline(true);
+  assert.deepEqual(await (await h.request("data/sutras.json")).json(),incoming);
+  const {run}=appContext(async()=>Response.json(incoming));
+  run('sutras=data;showList=()=>{};toast=()=>{}');
+  await run("refreshList()");
+  assert.equal(run("sutras[0].id"),"new-book");
+});
+test("a mismatched update leaves the working V100 cache installed",async()=>{
+  const h=swHarness(),old=await h.caches.open("sutra-v100");
+  await old.put("data/sutras.json",Response.json(data));
+  const corrupt=structuredClone(data);
+  corrupt[0].paragraphs.reverse();
+  h.network.set(h.key("data/sutras.json"),Response.json(corrupt));
+  await assert.rejects(h.lifecycle("install"),/Incomplete scripture/);
+  assert.equal(h.maps.has(h.cacheName),false);
+  assert.deepEqual(await (await old.match("data/sutras.json")).json(),data);
+});
