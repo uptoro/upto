@@ -185,3 +185,23 @@ test('preserve device choices and cancel an append-only merge if the catalog cha
   assert.throws(()=>run('applyBackup(p)'),/경전 내용/);
   assert.deepEqual([...raw],before);
 });
+
+test('Diamond Sutra keeps the original five extracts, source bookmark and plan after expansion',()=>{
+  const {run}=env();
+  run(`const book=data.find(b=>b.id==="diamond-sutra"),id=book.id;
+    const prior=prefixEdition(book,V98_EDITIONS[id]);
+    sutras=[prior];
+    const k="readingPosition:"+id;
+    store.set(k,{id,mode:"page",layout:"old",offset:500,progress:.4,anchor:{block:3,offset:2},...editionFields(prior)});
+    store.set("bookmarks:"+id,[{id:"s",anchor:{block:blockCount(prior),offset:3},date:1,snippet:"출처",...editionFields(prior)}]);
+    createPlan(prior,7);
+    const file=JSON.stringify(fullBackup());
+    sutras=data;`);
+  const restore=env();
+  restore.ctx.file=JSON.parse(run('file'));
+  restore.run('const b=data.find(x=>x.id==="diamond-sutra");applyBackup(restorePlan(file))');
+  assert.ok(restore.run('b.paragraphs.length>=38 && readPlans()[0].size===5'));
+  assert.equal(restore.run('bookmarks(b.id)[0].anchor.block===blockCount(b)'),true);
+  assert.equal(restore.run('store.get("readingPosition:"+b.id).anchor.block'),3);
+  assert.equal(restore.run('restorePlan(file).changes.length'),0);
+});
