@@ -57,3 +57,31 @@ test('malformed provenance rejected and v1 compatibility retained',()=>{
   const {ctx,run,raw}=env();ctx.file=fixture();assert.throws(()=>run('restorePlan({...file,catalogBasis:{heart:0}})'));assert.equal(raw.size,0);
   run('applyBackup(restorePlan({...file,version:1}))');assert.deepEqual([...raw.keys()],['myFolders','mySutras']);
 });
+test('changed catalog after preview aborts even for legacy files before any writes',()=>{
+  for(const legacy of [false,true]){
+    const {ctx,run,raw}=env();ctx.file=fixture();
+    if(legacy) delete ctx.file.catalogBasis;
+    run('const p=restorePlan(file); data[0].paragraphs[0].orig+="!"');
+    assert.throws(()=>run("applyBackup(p)"),/경전 내용/);
+    assert.equal(raw.size,0);
+  }
+});
+test('preview groups exclusions by title and reason without exposing memo contents',()=>{
+  const {ctx,run,raw}=env();ctx.file=fixture();
+  run('data[0].source+=" 변경";const p=restorePlan(file)');
+  assert.equal(run('p.issues.size'),1);
+  assert.match(run('[...p.issues][0]'),/반야심경.*출처/);
+  assert.equal(raw.size,0);
+  run('data[0].source=data[0].source.slice(0,-3);applyBackup(restorePlan(file));file.books.find(b=>b.id==="heart").memos[0].text="private text"');
+  const summary=run('[...restorePlan(file).issues].join()');
+  assert.match(summary,/기기 메모 유지/);
+  assert.doesNotMatch(summary,/private text|개인 메모/);
+});
+test('equivalent personal paragraphs with reordered fields keep their saved positions',()=>{
+  const a=env(),b=env();
+  a.run('store.set("mySutras",[{id:"my-x",title:"내 글",paragraphs:[{orig:"文",ko:"글"}]}]);store.set("scroll:my-x",55)');
+  b.ctx.file=JSON.parse(a.run('JSON.stringify(fullBackup())'));
+  b.run('store.set("mySutras",[{id:"my-x",title:"내 제목",paragraphs:[{ko:"글",orig:"文"}]}]);applyBackup(restorePlan(file))');
+  assert.equal(b.raw.get("scroll:my-x"),"55");
+  assert.equal(b.run('store.get("mySutras")[0].title'),"내 제목");
+});
