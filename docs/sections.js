@@ -1,0 +1,93 @@
+// First paragraph (1-based), label, optional opening text. Sources are recorded
+// in the matching book. These are ranges in the app, not claims of completeness.
+const SUTRA_PARTS = {
+  "dhammapada-pair":[[1,"제9품 쌍요품 · 게송 1–2"],[3,"제9품 쌍요품 · 게송 3–4","隨亂意行"],[5,"제9품 쌍요품 · 게송 5–6","慍於怨者"]],
+  "lotus-sutra":[[1,"법화경 · 제2품 방편품"]],
+  "pumenpin":[[1,"법화경 · 제25품 관세음보살보문품"]],
+  "avatamsaka-juelin":[[1,"80권본 · 야마궁중게찬품"]],
+  "samantabhadra-vows":[[1,"40권본 · 제40권 보현행원품"]],
+  "vimalakirti-intro":[[1,"제1품 불국품"]],
+  "mahayana-mahaparinirvana":[[1,"제1권 수명품"]],
+  "sam-agama-four-truths":[[1,"잡아함경 · 제15권 제379경"]],
+  "sam-agama-anatta":[[1,"잡아함경 · 제2권 제34경"]],
+  "ksitigarbha-vow":[[1,"제1품 도리천궁신통품"],[13,"제2품 분신집회품","爾時，百千萬億"]],
+  "medicine-buddha-vow":[[17,"본문 · 열두 서원 이후","曼殊室利"]],
+  "eight-great-realizations":[[10,"본문 · 여덟 깨달음 이후","如此八事"]],
+  "shurangama-ananda-mind":[[1,"제1권 칠처징심"]],
+  "brahmajala-bodhisattva-precepts":[[1,"권하 · 보살심지계품"]],
+  "long-agama-parinirvana":[[1,"제2권 유행경"]],
+  "madhyama-agama-poisoned-arrow":[[1,"제60권 제221경 전유경"]],
+  "lankavatara-sutra":[[1,"제1권"]],
+  "platform-sutra":[[1,"제1품 행유품"],[8,"제2품 반야품","次日，韋使君請益"]],
+  "golden-light-sutra":[[1,"제1권 서품"],[8,"제1권 여래수량품","爾時，王舍大城有一"],[17,"제10권 사신품","我於過去行菩薩道"]]
+};
+const SUTRA_SERIES=[
+  ["lotus-sutra","pumenpin"],["sam-agama-anatta","sam-agama-four-truths"]
+];
+function bookSections(book) {
+  const parts=[], starts=new Map();
+  const personal=book.id.startsWith("my-");
+  const entries=Object.hasOwn(SUTRA_PARTS,book.id)?SUTRA_PARTS[book.id]:[];
+  for(const [n,label,prefix] of entries) {
+    if(!book.paragraphs[n-1]?.orig?.startsWith(prefix||"")) return [];
+    starts.set(n,label);
+  }
+  let kind;
+  book.paragraphs.forEach((p,i)=>{
+    const n=i+1;
+    const next=p.orig?"본문":!personal&&/^\[[^\]]+\]/u.test(p.ko)?"학습 해설":"문단";
+    const heading=p.orig?.match(/^第([一二三四五六七八九十]+)(大?願|覺悟|覺知)[：，]/u);
+    const num=heading && ["","一","二","三","四","五","六","七","八","九","十","十一","十二"].indexOf(heading[1]);
+    const named=num>0 && ("제"+num+(heading[2].endsWith("願")?"원":"각")+" · "+heading[0].slice(0,-1));
+    const endOfSeries=i>0 && /^第[一二三四五六七八九十]+(?:大?願|覺悟|覺知)[：，]/u.test(book.paragraphs[i-1].orig||"") && !heading;
+    const title=starts.get(n) || named || (personal && p.ko.match(/^제\s*\d+\s*[품권장](?:\s+[^\n]{1,36})?(?=\n|$)/u)?.[0]);
+    if(title || endOfSeries || kind!==next || (next==="문단" && n-parts.at(-1).start>=10)) {
+      parts.push({start:n,label:title||next,end:n});
+    }
+    parts.at(-1).end=n;
+    kind=next;
+  });
+  return parts;
+}
+function sectionPicker(book,books,box,list,rows,index,move) {
+  const parts=bookSections(book);
+  if(!parts.length) return;
+  if(parts.length===1 && ["본문","문단"].includes(parts[0].label)) return;
+  const picker=el("select",{"aria-label":"품·권 및 문단 선택"});
+  const jump=el("button",{type:"button",textContent:"첫 문단 읽기"});
+  picker.append(el("option",{value:"",textContent:"전체 · "+rows.length+"문단"}));
+  for(const part of parts) {
+    const range=part.start===part.end?part.start:part.start+"–"+part.end;
+    picker.append(el("option",{value:String(part.start),textContent:part.label+" · "+range+"문단"}));
+    if(index+1>=part.start && index+1<=part.end) picker.value=String(part.start);
+  }
+  const controls=el("div",{className:"section-controls"},[picker,jump]);
+  box.append(controls);
+  const lines=[...list.children];
+  for(const part of parts) {
+    const line=lines[part.start-1];
+    const label=line.querySelector("small");
+    if(label) label.textContent=part.label+" · "+label.textContent;
+  }
+  const apply=()=>{
+    const part=parts.find(p=>p.start===Number(picker.value));
+    lines.forEach((line,i)=>line.hidden=!!part && (i+1<part.start || i+1>part.end));
+    list.scrollTop=0;
+    jump.onclick=()=>{
+      const row=rows[(part?.start||1)-1];
+      move(textView==="orig" ? row.orig??row.ko : row.ko);
+    };
+  };
+  picker.onchange=apply;
+  apply();
+  const series=SUTRA_SERIES.find(group=>group.includes(book.id));
+  for(const id of series||[]) {
+    const other=books.find(b=>b.id===id);
+    if(!other || id===book.id) continue;
+    const part=bookSections(other)[0];
+    if(!part) continue;
+    const link=el("button",{type:"button",className:"panel-button section-link",textContent:"다른 수록편 · "+part.label+" ›"});
+    link.onclick=()=>{$("panel").close();openSutra(id,passageOutline(other)[0],"다른 수록편");};
+    box.append(link);
+  }
+}

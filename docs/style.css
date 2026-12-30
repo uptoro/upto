@@ -519,3 +519,12 @@ body:not(.reading-open) :is(#bar, #app) {
   outline-offset:-2px;
   border-radius:12px;
 }
+
+.section-controls { display:flex; gap:6px; margin:8px 0; }
+.section-controls select,.section-controls button,.section-link.panel-button {
+  min-height:44px; border:1px solid var(--line); border-radius:14px;
+  background:var(--accent-soft); color:var(--accent); padding:6px 9px;
+}
+.section-controls select { flex:1; min-width:0; font-size:16px; }
+.section-controls button,.section-link.panel-button { font-size:13px; font-weight:650; }
+.section-link.panel-button { margin:0 0 6px; }

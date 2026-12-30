@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const store = {
-  get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  get: (k, d) => { try { return normalizeStored(k,JSON.parse(localStorage.getItem(k))) ?? d; } catch { return d; } },
   set: (k, v) => localStorage.setItem(k, JSON.stringify(v)),
 };
 const THEMES = ["light", "sepia", "dark", "white"];
@@ -314,6 +314,7 @@ function capturePosition() {
   const mode = readingMode();
   const offset = currentOffset(mode);
   return { id: current.id, mode, offset, anchor: readAnchor(mode, offset),
+    ...(extendedPair(current)?{pairExtended:true}:{}),
     progress: progressValue(), layout: layoutKey() };
 }
 // Opening a shared paragraph alone must not replace a saved reading position.
@@ -503,8 +504,8 @@ async function refreshList() {
   try {
     const { list, offline } = await loadBuiltinSutras("data/sutras.json?refresh=" + Date.now());
     if (request !== refreshRequest) return;
-    const incoming = new Set(list.map(item => item.id));
-    if (sutras.some(item => !item.id.startsWith("my-") && !incoming.has(item.id))) {
+    const incoming = new Map(list.map(item => [item.id,item.paragraphs.length]));
+    if (sutras.some(item => !item.id.startsWith("my-") && (!incoming.has(item.id) || incoming.get(item.id)<item.paragraphs?.length))) {
       toast("누락된 경전이 있어 기존 목록을 유지합니다.");
       return;
     }
@@ -874,7 +875,7 @@ function reviewSchedule(items,books,today=koreaDay()) {
   let unavailable=0;
   for(const p of items) {
     const book=library.get(p.book);
-    if(book?.paragraphs.length!==p.size) {unavailable++;continue;}
+    if(!editionFits(book,p.size)) {unavailable++;continue;}
     for(let d=1;d<=Math.min(p.days,planDay(p,today));d++) {
       const day=p.start+d-1;
       (p.done.includes(d)?completed:pending).push({book,p,d,day});
@@ -991,7 +992,7 @@ function showPlans() {
       progress();
       section.append(el("strong",{textContent:book?.title||"연결된 경전 없음"}),status,bar);
       list.append(section);
-      if(book?.paragraphs.length!==p.size) {
+      if(!editionFits(book,p.size)) {
         section.append(el("p",{textContent:"원래 경전과 문단 수를 확인해 주세요. 기록은 유지됩니다."}));
         continue;
       }
@@ -1838,6 +1839,7 @@ function showOutline() {
     ask.onclick=()=>showStudyPrompt(book,questionRow.number);
     studyTools.append(ask);
   }
+  if(typeof sectionPicker==="function") sectionPicker(current,sutras,box,list,rows,index,move);
   box.append(studyTools);
   box.append(form,ink.bar,el("div",{className:"memo-line"},[ink.status,memos]),list);
   openPanel("경전 목차",box);
@@ -2050,7 +2052,7 @@ function checkpointAudio(session,index,field,offset=0) {
   }
 }
 function audioPoint(book,saved=unsavedAudio.get(AUDIO_PREFIX+book.id) || store.get(AUDIO_PREFIX+book.id,null)) {
-  if (!saved || saved.count !== book.paragraphs.length) return null;
+  if (!saved || !editionFits(book,saved.count)) return null;
   const {index,mode,field,offset,length} = saved;
   const choice = speechModes.find(m=>m.id===mode);
   if (!choice?.fields.includes(field) || !Number.isInteger(index) || index<0 ||
@@ -2295,12 +2297,34 @@ const settingChecks = {
 };
 function backupRead(key,fallback) {
   const raw=localStorage.getItem(key);
-  return raw===null ? fallback : JSON.parse(raw);
+  return raw===null ? fallback : normalizeStored(key,JSON.parse(raw));
 }
 // Optional v2 provenance: only fingerprints, never duplicate built-in text.
 function backupBasis(book) {
   const source=book.source??(book.id.startsWith("my-")?"사용자가 직접 추가한 경전입니다.":"");
   return inkAnchors(book).join("|")+"/"+inkAnchors({paragraphs:[{ko:source}]})[0];
+}
+// V97 ended after verse two. Verify the exact old text before accepting
+// old records, and move its trailing source anchor past the added paragraphs.
+const PAIR_V97="123-3342229824-0|120-177342661-0/203-1052647312-0";
+function extendedPair(book) {
+  return book?.id==="dhammapada-pair" && book.paragraphs.length>2 &&
+    backupBasis({...book,paragraphs:book.paragraphs.slice(0,2),source:book.source?.split("\n")[0]})===PAIR_V97;
+}
+function editionFits(book,size) {
+  return !!book && (book.paragraphs.length===size || (size===2 && extendedPair(book)));
+}
+function normalizeStored(key,value) {
+  if(!value || !["readingPosition:dhammapada-pair","bookmarks:dhammapada-pair"].includes(key)) return value;
+  const book=sutras.find(b=>b.id==="dhammapada-pair");
+  if(!extendedPair(book)) return value;
+  const sourceBlock=book.paragraphs.reduce((n,p)=>n+(p.orig?2:1),0);
+  function upgrade(item) {
+    if(!item?.anchor || item.pairExtended) return item;
+    const anchor=item.anchor.block===4?{...item.anchor,block:sourceBlock}:item.anchor;
+    return {...item,anchor,pairExtended:true,...(item.layout?{layout:""}:{})};
+  }
+  return Array.isArray(value)?value.map(upgrade):upgrade(value);
 }
 function backupFileInfo(data) {
   const date=typeof data.createdAt==="string"?new Date(data.createdAt):null;
@@ -2348,7 +2372,7 @@ function restorePlan(data) {
   function read(key,fallback) {
     const raw=localStorage.getItem(key);
     before.set(key,raw);
-    return raw===null ? fallback : JSON.parse(raw);
+    return raw===null ? fallback : normalizeStored(key,JSON.parse(raw));
   }
   function put(key,value) {
     const raw=JSON.stringify(value);
@@ -2409,7 +2433,7 @@ function restorePlan(data) {
     if(!matches.has(id)) {
       const currentBasis=backupBasis(known.get(id));
       if(!id.startsWith("my-")) plan.catalogSnapshot.set(id,currentBasis);
-      matches.set(id,basis===undefined || (Object.hasOwn(basis,id)&&basis[id]===currentBasis));
+      matches.set(id,basis===undefined || (Object.hasOwn(basis,id)&&(basis[id]===currentBasis || (basis[id]===PAIR_V97 && extendedPair(known.get(id))))));
     }
     if(matches.get(id)) return true;
     issue(id,Object.hasOwn(basis,id)?"본문·풀이 또는 출처가 달라 기록 제외":"백업에 본문 식별값이 없어 기록 제외");
@@ -2433,7 +2457,7 @@ function restorePlan(data) {
     const items=read(PLAN_KEY,[]);
     checkBackup(Array.isArray(items)&&items.every(validPlan));
     for(const p of data.plans) {
-      if(!compatible(p.book)||known.get(p.book).paragraphs.length!==p.size) {counts.skipped++;continue;}
+      if(!compatible(p.book)||!editionFits(known.get(p.book),p.size)) {counts.skipped++;continue;}
       const old=items.find(x=>planKey(x)===planKey(p));
       if(!old) {items.push(p);counts.plans++;continue;}
       if(old.size!==p.size) {counts.skipped++;continue;}
@@ -2464,7 +2488,8 @@ function restorePlan(data) {
   const handled=new Set();
   for(const row of data.books) {
     checkBackup(typeof row?.id==="string" && !handled.has(row.id) && Array.isArray(row.bookmarks));
-    const {id,position,scroll,audio}=row;
+    const {id,scroll,audio}=row;
+    const position=normalizeStored(POSITION_PREFIX+id,row.position);
     handled.add(id);
     if(!compatible(id)) {counts.skipped++;continue;}
     const book=known.get(id);
@@ -2539,7 +2564,7 @@ function restorePlan(data) {
       if (items.length!==initial) put(key,items);
     }
     const key="bookmarks:"+id, list=read(key,[]), initial=list.length, reviewsBefore=counts.reviews;
-    for(const mark of row.bookmarks) {
+    for(const mark of normalizeStored(key,row.bookmarks)) {
       checkBackup(typeof mark?.id==="string" && typeof mark.snippet==="string" && Number.isFinite(mark.date));
       checkBackup(mark.reviewedDay===undefined || (Number.isInteger(mark.reviewedDay) && inRange(mark.reviewedDay,0,100000)));
       checkBackup((mark.name===undefined || typeof mark.name==="string") &&
@@ -3088,7 +3113,7 @@ function addBookmark() {
   const snippet=block.slice(anchor.offset,anchor.offset+75).replace(/\s+/g," ");
   const list=bookmarks(current.id);
   if(list.some(b=>b.anchor.block===anchor.block&&b.anchor.offset===anchor.offset)) {toast("이미 이 위치에 책갈피가 있습니다.");return;}
-  list.push({id:globalThis.crypto?.randomUUID?.()||String(Date.now()),anchor:{...anchor},snippet,date:Date.now()});
+  list.push({id:globalThis.crypto?.randomUUID?.()||String(Date.now()),anchor:{...anchor},...(extendedPair(current)?{pairExtended:true}:{}),snippet,date:Date.now()});
   try {store.set("bookmarks:"+current.id,list);}
   catch {toast("책갈피 저장 실패 · 기기 저장 공간을 확인해 주세요.");return;}
   toast("저장했습니다. 책갈피 목록에서 이름과 색을 편집할 수 있습니다.");
