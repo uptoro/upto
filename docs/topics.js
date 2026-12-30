@@ -13,7 +13,7 @@ const STUDY_TOPICS = [
   ]],
   ["연기·조건",[
     ["avatamsaka-juelin","亦不離大種 而有色可得","ABC_IT_K0080_T_001","형상이 여러 조건에 의지함"],
-    ["sam-agama-four-truths","此苦集聖諦","ABC_IT_K0650_T_001","괴로움의 발생 원인 관찰 (사성제)"],
+    ["sam-agama-379","苦集聖諦已知當斷","T0099_015","괴로움의 발생 원인을 알고 끊는 일 (제379경)"],
     ["eight-great-realizations","從貪欲起","T0779","탐욕과 괴로움의 관계"]
   ]],
   ["명상·선정",[
@@ -38,7 +38,7 @@ const TOPIC_SOURCES = new Set([
   "https://kabc.dongguk.edu/m/content/heje?cate=&dataId=ABC_IT_K0054_T_001&itemId=ABC_IT&upPath=",
   "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0177_T_001",
   "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0080_T_001&rt=R",
-  "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0650_T_001&rt=R",
+  "https://cbetaonline.dila.edu.tw/zh/T0099_015#p0103c13",
   "https://cbetaonline.dila.edu.tw/zh/T0365",
   "https://kabc.dongguk.edu/content/view?dataId=ABC_IT_K0453_T_001",
   "https://kabc.dongguk.edu/m/content/view?dataId=ABC_IT_K0119_T_001",
@@ -91,7 +91,7 @@ const RELATED_CONTEXTS = Object.freeze({
   pumenpin:"한역 대승 · 법화경", "long-agama-parinirvana":"한역 아함 · 장아함경",
   "srimala-sutra":"한역 대승 · 승만경", "medicine-buddha-vow":"한역 대승 · 약사경",
   "avatamsaka-juelin":"한역 대승 · 화엄경 80권본",
-  "sam-agama-four-truths":"한역 아함 · 잡아함경",
+  "sam-agama-379":"한역 아함 · 잡아함경",
   "contemplation-amitabha":"한역 대승 · 정토 경전", "buddha-final-instructions":"한역 유교경 · 구마라집 역으로 전함",
   "vimalakirti-intro":"한역 대승 · 유마경", "samantabhadra-vows":"한역 대승 · 화엄경 40권본"
 });

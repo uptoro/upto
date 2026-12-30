@@ -2313,6 +2313,8 @@ function backupBasis(book) {
 }
 // V97 ended after verse two. Verify the exact old text before accepting
 // old records, and move its trailing source anchor past the added paragraphs.
+const SA379_V98="82-1816724964-0|137-45565225-0|91-3162094718-0|90-1712480383-0|95-2839867741-0|147-683791594-0|192-3262889920-0/317-3279838044-0";
+const SA379_ARCHIVE="82-1816724964-0|137-45565225-0|91-3162094718-0|90-1712480383-0|95-2839867741-0|147-683791594-0|192-3262889920-0/135-2553556200-0";
 const PAIR_V97="123-3342229824-0|120-177342661-0/203-1052647312-0";
 function extendedPair(book) {
   return book?.id==="dhammapada-pair" && book.paragraphs.length>2 &&
@@ -2358,6 +2360,12 @@ const V98_EDITIONS = {
   "lankavatara-sutra": "23:440:407-1081684311-0",
   "tathagatagarbha-sutra": "18:391:321-122394109-0",
   "golden-light-sutra": "29:342:504-3518627959-0"
+};
+// The archived reconstruction and the full text are distinct books.
+const BASE_EDITIONS={
+  ...V98_EDITIONS,
+  "sam-agama-four-truths":"7:128:135-1945890688-0",
+  "sam-agama-379":"25:167:442-1263072117-0"
 };
 const tagCache=new WeakMap();
 function editionFields(book) {
@@ -2405,7 +2413,7 @@ function editionFits(book,size,tag) {
   if(book.paragraphs.length===size) return true;
   if(!Number.isSafeInteger(size) || size<1 || size>book.paragraphs.length) return false;
   if(size===2 && extendedPair(book)) return true;
-  return prefixEdition(book,V98_EDITIONS[book.id])?.paragraphs.length===size;
+  return prefixEdition(book,BASE_EDITIONS[book.id])?.paragraphs.length===size;
 }
 function blockCount(book) {
   return book.paragraphs.reduce((n,p)=>n+(p.orig?2:1),0);
@@ -2416,7 +2424,7 @@ function normalizeStored(key,value,backupEdition=null) {
   if(id.startsWith("my-")) return value;
   const book=sutras.find(b=>b.id===id);
   if(!book) return value;
-  const baseline=V98_EDITIONS[id];
+  const baseline=BASE_EDITIONS[id];
   const currentTag=editionFields(book).edition;
   function upgrade(item) {
     if(!item?.anchor || item.edition===currentTag) return item;
@@ -2540,7 +2548,8 @@ function restorePlan(data) {
     if(!matches.has(id)) {
       const currentBasis=backupBasis(known.get(id));
       if(!id.startsWith("my-")) plan.catalogSnapshot.set(id,currentBasis);
-      const saved=basis && Object.hasOwn(basis,id) ? basis[id] : null;
+      let saved=basis && Object.hasOwn(basis,id) ? basis[id] : null;
+      if(id==="sam-agama-four-truths" && saved===SA379_V98) saved=SA379_ARCHIVE;
       const prefix=saved && saved!==currentBasis ? backupPrefix(known.get(id),saved) : null;
       if(prefix) prefixes.set(id,prefix);
       matches.set(id,basis===undefined || saved===currentBasis || !!prefix);

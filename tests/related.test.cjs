@@ -23,7 +23,7 @@ test('related groups link distinct books with matching reviewed topic and source
   }
 });
 test('different textual traditions are identified, including distinct Huayan editions',()=>{
-  assert.match(run('RELATED_CONTEXTS["sam-agama-four-truths"]'),/아함/);
+  assert.match(run('RELATED_CONTEXTS["sam-agama-379"]'),/아함/);
   assert.match(run('RELATED_CONTEXTS.heart'),/대승/);
   assert.match(run('RELATED_CONTEXTS["contemplation-amitabha"]'),/정토/);
   assert.match(run('RELATED_CONTEXTS["avatamsaka-juelin"]'),/80권본/);

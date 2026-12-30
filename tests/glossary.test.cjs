@@ -50,7 +50,8 @@ test('current-book filtering retains only evidence from that book; personal text
 test('four truths require all four distinct source passages',()=>{
   const {run}=fixture();
   const row=run('glossaryRows(sutras,"四聖諦")[0]');
-  assert.deepEqual(Array.from(row.evidence,e=>e.index),[1,2,3,4]);
+  assert.deepEqual(Array.from(row.evidence,e=>e.index),[3,4,5,6]);
+  assert.ok(row.evidence.every(e=>e.book.id==="sam-agama-379"));
 });
 test('panel search, source links and user-triggered passage navigation use existing preview path',()=>{
   const {ctx,run}=fixture();
@@ -89,7 +90,7 @@ test('search matches the displayed book or anchor and respects the current scope
   assert.equal(run('glossaryRows(sutras,"큰 자비로 위로하고","").length'),1);
   assert.equal(run('glossaryRows(sutras,"큰 자비로 위로하고","long-agama-parinirvana").length'),0);
 });
-test('SA379 distinguishes the app wording and links directly to the comparison text',()=>{
+test('SA379 uses four tasks from the complete text and links directly to the comparison text',()=>{
   const {ctx,run}=fixture();
   ctx.el=(tag,props={},children=[])=>({tag,...props,children:[...children],append(...items){this.children.push(...items)},replaceChildren(){this.children=[]}});
   ctx.$=()=>({});
@@ -98,6 +99,6 @@ test('SA379 distinguishes the app wording and links directly to the comparison t
   run('showGlossary(null,"사성제")');
   const card=ctx.box.children[4].children[0];
   assert.match(card.children[2].textContent,/한 문장/);
-  assert.match(card.children[3].href,/\/sa379\.html$/);
+  assert.equal(card.children[3].href,"https://cbetaonline.dila.edu.tw/zh/T0099_015#p0103c13");
   assert.equal(card.children.filter(c=>c.className==="topic-result").length,4);
 });

@@ -86,11 +86,11 @@ test('equivalent personal paragraphs with reordered fields keep their saved posi
   assert.equal(b.run('store.get("mySutras")[0].title'),"내 제목");
 });
 
-test('V98 baseline recognizes append-only editions across the catalog and retains plan boundaries',()=>{
+test('V98 and V99 baselines recognize append-only editions across the catalog and retains plan boundaries',()=>{
   const {run}=env();
   run(`for(const book of data){
-    if(!Object.hasOwn(V98_EDITIONS,book.id)) continue;
-    const old=prefixEdition(book,V98_EDITIONS[book.id]);
+    if(!Object.hasOwn(BASE_EDITIONS,book.id)) continue;
+    const old=prefixEdition(book,BASE_EDITIONS[book.id]);
     if(!old) throw Error("V98 text or source changed: "+book.id);
     const size=old.paragraphs.length;
     const longer={...book,source:book.source+"\\nnew reference",paragraphs:[...book.paragraphs,{ko:"test"}]};
