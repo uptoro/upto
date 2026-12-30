@@ -473,3 +473,13 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .related-group h3 { font-size:15px; color:var(--accent); margin:2px 0 6px; }
 .related-group .topic-result:last-child { border-bottom:0; padding-bottom:0; }
 .related-group .panel-button small:first-of-type { color:var(--muted); font-size:12px; }
+
+/* V91 glossary: retain compact rounded study controls. */
+@media (min-width:360px) { .reading-history-links { grid-template-columns:repeat(5,minmax(0,1fr)); } }
+@media (max-width:359px) { .reading-history-links { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+.glossary-card { border:1px solid var(--line); border-radius:17px; padding:10px 12px; margin:8px 0; overflow-wrap:anywhere; }
+.glossary-card h3 { color:var(--accent); font-size:17px; margin:0 0 5px; }
+.glossary-card p { font-size:14px; line-height:1.55; margin:0; }
+.glossary-card .topic-result:last-child { border-bottom:0; padding-bottom:0; }
+.glossary-card .glossary-note { margin-top:8px; color:var(--muted); }
+.glossary-card > a { display:inline-flex; align-items:center; min-height:44px; color:var(--accent); font-size:14px; }
