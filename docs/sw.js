@@ -1,5 +1,5 @@
-const CACHE = "sutra-v96";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=96", "app.js?v=96", "daily.js?v=96", "topics.js?v=96", "glossary.js?v=96", "guides.js?v=96", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v97";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=97", "app.js?v=97", "daily.js?v=97", "topics.js?v=97", "glossary.js?v=97", "guides.js?v=97", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -63,7 +63,24 @@ async function cached(request) {
 const dataURL = assetURL("data/sutras.json");
 let requestNumber = 0, lastStored = 0;
 let writes = Promise.resolve();
+// A captive or stalled connection may never reject. Bound the wait only
+// when this release has a local copy. A cold online load still gets time.
+const NETWORK_WAIT_MS = 3000;
+async function withLocalFallback(network,local) {
+  let timer;
+  const timeout=new Promise(resolve=>{
+    timer=setTimeout(()=>resolve(local().then(saved=>saved || network)),NETWORK_WAIT_MS);
+  });
+  try { return await Promise.race([network,timeout]); }
+  finally { clearTimeout(timer); }
+}
 async function readData(request) {
+  return withLocalFallback(fetchCatalog(request),async()=>{
+    const saved=await cached(dataURL);
+    return saved && fallback(saved);
+  });
+}
+async function fetchCatalog(request) {
   const number = ++requestNumber;
   try {
     const response = await fetch(request, {cache:"no-store"});
@@ -97,15 +114,20 @@ function fallback(saved) {
   }
   return new Response("Offline", {status:503});
 }
+async function cachedShell() {
+  return (await cached(assetURL("index.html"))) || cached(assetURL("./"));
+}
 async function readNavigation(request) {
   try {
-    const response = await fetch(request, {cache:"no-cache"});
-    if (response.ok) return response;
-    throw Error("Navigation unavailable");
+    const network=fetch(request,{cache:"no-cache"}).then(async response=>{
+      if (!response.ok) throw Error("Navigation unavailable");
+      // Include the body in the timeout, not just the initial headers.
+      await response.clone().arrayBuffer();
+      return response;
+    });
+    return await withLocalFallback(network,cachedShell);
   } catch {
-    // Never overwrite a cached HTML shell with a different release. Offline
-    // navigation restores this worker's own matched HTML/CSS/JS bundle.
-    return (await cached(assetURL("index.html"))) || new Response("Offline", {status:503});
+    return (await cachedShell()) || new Response("Offline", {status:503});
   }
 }
 async function readAsset(request) {
