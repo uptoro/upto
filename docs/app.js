@@ -1411,6 +1411,80 @@ function openPassage(hash) {
   if ($("panel").open) $("panel").close();
   openSutra(link.id,link.row);
 }
+const STUDY_QUESTIONS=[
+  ["쉬운 설명","이 구절의 핵심을 쉬운 한국어로 설명하고, 일상에서 떠올릴 만한 예를 하나 들어 주세요."],
+  ["한문과 풀이 대조","한문을 의미 단위로 짚어 앱 풀이와 대조하고, 생략되거나 해석이 더해진 부분은 근거와 함께 알려 주세요."],
+  ["용어 이해","핵심 불교 용어를 두 개 이내로 골라 한자와 이 문맥에서의 의미를 설명해 주세요."],
+  ["복습 질문","이 구절을 다시 읽으며 답할 수 있는 질문 두 개를 만들어 주세요. 답과 근거는 제가 답한 뒤에 설명해 주세요."]
+];
+function canStudy(book,number) {
+  if(!book || book.id.startsWith("my-") || ["sample-long","sam-agama-four-truths"].includes(book.id) ||
+     !Number.isSafeInteger(number) || typeof book.source!=="string" || !/https:\/\/\S+/.test(book.source)) return false;
+  const p=book.paragraphs[number-1];
+  return !!(p?.orig?.trim() && p.ko.trim());
+}
+function studyPrompt(book,number,mode) {
+  if(!canStudy(book,number) || !Number.isInteger(mode) || !STUDY_QUESTIONS[mode]) return "";
+  const p=book.paragraphs[number-1];
+  return [
+    STUDY_QUESTIONS[mode][1],
+    "아래는 학습 자료입니다. 수록 한문과 앱 풀이, 답변자의 해설을 구분해 주세요. 경문을 임의로 만들거나 빠진 부분을 채우지 마세요.",
+    "출처를 확인할 수 없으면 그 점을 밝히고, 다른 전통의 해석은 구분해 주세요.",
+    "경전 · "+book.title+" · 앱 "+number+"문단",
+    "수록 한문\n"+p.orig,
+    "앱 자체 풀이\n"+p.ko,
+    "앱에 기재된 출처\n"+book.source,
+    "구절 위치\n"+passageURL(book,number)
+  ].join("\n\n");
+}
+function showStudyPrompt(book,number) {
+  if(!canStudy(book,number)) return;
+  const pick=el("select",{"aria-label":"질문할 문단"});
+  book.paragraphs.forEach((p,i)=>{
+    if(canStudy(book,i+1)) pick.append(el("option",{value:String(i+1),textContent:(i+1)+"문단 · "+p.ko.slice(0,28)}));
+  });
+  pick.value=String(number);
+  const mode=el("select",{"aria-label":"질문 유형"});
+  STUDY_QUESTIONS.forEach(([textContent],i)=>mode.append(el("option",{value:String(i),textContent})));
+  const preview=el("textarea",{readOnly:true,rows:8,className:"panel-search","aria-label":"복사할 질문 미리보기"});
+  const status=el("p",{role:"status",className:"panel-hint"});
+  const copy=el("button",{type:"button",className:"panel-button",textContent:"질문 복사"});
+  const back=el("button",{type:"button",className:"panel-button",textContent:"목차로 돌아가기"});
+  back.onclick=showOutline;
+  function render() {
+    preview.value=studyPrompt(book,Number(pick.value),Number(mode.value));
+    preview.scrollTop=0;
+    copy.disabled=!preview.value;
+    status.textContent="";
+  }
+  pick.onchange=mode.onchange=render;
+  copy.onclick=async()=>{
+    const value=preview.value;
+    if(!value || copy.disabled) return;
+    copy.disabled=true;
+    try {
+      await navigator.clipboard.writeText(value);
+      if(preview.value===value) status.textContent="복사했습니다. ChatGPT에 직접 붙여넣어 주세요.";
+    } catch {
+      if(preview.value!==value) return;
+      preview.focus();
+      preview.select();
+      preview.setSelectionRange(0,value.length);
+      status.textContent="미리보기에서 전체 선택 후 직접 복사해 주세요.";
+    } finally {copy.disabled=!preview.value;}
+  };
+  const box=el("div",{className:"review passage-share study-prompt"},[
+    el("strong",{textContent:book.title}),
+    el("p",{textContent:"ChatGPT에 붙여넣을 질문을 기기에서 만듭니다. 앱은 질문을 전송하거나 AI 답변을 생성하지 않습니다."}),
+    el("label",{},["수록 한문과 풀이가 있는 문단",pick]),
+    el("label",{},["질문 유형",mode]),
+    el("label",{},["복사할 내용",preview]),copy,status,back
+  ]);
+  render();
+  openPanel("AI 학습 질문 만들기",box);
+  $("panel").scrollTop=0;
+}
+
 function showPassageShare(row) {
   const url=passageURL(current,row.number);
   if (!url) return;
@@ -1439,6 +1513,12 @@ function showPassageShare(row) {
       catch(error) { if(error.name!=="AbortError") status.textContent="공유할 수 없습니다. 링크 복사를 이용해 주세요."; }
     };
     box.append(share);
+  }
+  if(canStudy(current,row.number)) {
+    const book=current;
+    const ask=button("AI 학습 질문 만들기");
+    ask.onclick=()=>showStudyPrompt(book,row.number);
+    box.append(ask);
   }
   const back=button("목차로 돌아가기");
   back.onclick=showOutline;
@@ -1681,25 +1761,34 @@ function showOutline() {
   }
   const memos=el("button",{type:"button",className:"toc-orig",textContent:"메모 검색"});
   memos.onclick=showMemos;
+  const studyTools=el("div",{className:"toc-study-tools"});
   const relatedCount=typeof relatedBookCount==="function" ? relatedBookCount(sutras,current.id) : 0;
   if (relatedCount) {
     const book=current;
     const related=el("button",{type:"button",className:"panel-button related-open",textContent:"관련 경전 · "+relatedCount+"편"});
     related.onclick=()=>showRelated(book);
-    box.append(related);
+    studyTools.append(related);
   }
   if(typeof glossaryRows==="function" && glossaryRows(sutras,"",current.id).length) {
     const book=current;
     const glossary=el("button",{type:"button",className:"panel-button related-open",textContent:"이 경전의 불교 용어"});
-    glossary.onclick=()=>showGlossary(book);box.append(glossary);
+    glossary.onclick=()=>showGlossary(book);studyTools.append(glossary);
   }
   const guides=typeof bookGuides==="function"?bookGuides(current):[];
   if(guides.length) {
     const book=current;
     const button=el("button",{type:"button",className:"panel-button related-open",textContent:"쉬운 해설 · "+guides.length+"개"});
     button.onclick=()=>showGuides(book,guides);
-    box.append(button);
+    studyTools.append(button);
   }
+  const questionRow=canStudy(current,index+1)?rows[index]:rows.find(row=>canStudy(current,row.number));
+  if(questionRow) {
+    const book=current;
+    const ask=el("button",{type:"button",className:"panel-button related-open",textContent:"AI 학습 질문"});
+    ask.onclick=()=>showStudyPrompt(book,questionRow.number);
+    studyTools.append(ask);
+  }
+  box.append(studyTools);
   box.append(form,ink.bar,el("div",{className:"memo-line"},[ink.status,memos]),list);
   openPanel("경전 목차",box);
   $("panel").scrollTop=0;
