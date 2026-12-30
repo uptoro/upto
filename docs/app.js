@@ -2853,6 +2853,19 @@ function restartFromBeginning() {
     anchor: { block: 0, offset: 0 }, layout: layoutKey() });
 }
 
+function rotationChanged() {
+  swipeStart=null;
+  progressDragging=false;
+  if (!current) return;
+  scheduleLayoutRestore();
+  // WebKit can finalize visual viewport and safe area after orientationchange.
+  clearTimeout(rotationTimer);
+  const book=current;
+  rotationTimer=setTimeout(()=>{
+    if(current===book) scheduleLayoutRestore();
+  },350);
+}
+let rotationTimer;
 let swipeStart = null;
 document.addEventListener("touchcancel", () => { swipeStart = null; }, { passive:true });
 $("listen").onclick = chooseSpeech;
@@ -2867,11 +2880,11 @@ document.addEventListener("touchstart", (event) => {
     return;
   }
   const touch = event.touches[0];
-  swipeStart = { x: touch.clientX, y: touch.clientY, left: $("app").scrollLeft };
+  swipeStart = { width:window.innerWidth, x: touch.clientX, y: touch.clientY, left: $("app").scrollLeft };
 }, { passive: true });
 
 document.addEventListener("touchend", (event) => {
-  if (!current || !swipeStart || event.changedTouches.length !== 1) {
+  if (!current || !swipeStart || swipeStart.width!==window.innerWidth || event.changedTouches.length !== 1) {
     swipeStart = null;
     return;
   }
@@ -2906,7 +2919,7 @@ document.addEventListener("keydown",event=>{
 window.addEventListener("scroll", () => onReadingScroll("scroll"), { passive: true });
 $("app").addEventListener("scroll", () => onReadingScroll("page"), { passive: true });
 window.addEventListener("resize", scheduleLayoutRestore);
-window.addEventListener("orientationchange", scheduleLayoutRestore);
+window.addEventListener("orientationchange", rotationChanged);
 if (window.visualViewport) window.visualViewport.addEventListener("resize", scheduleLayoutRestore);
 if ("ResizeObserver" in window) {
   const observer = new ResizeObserver(scheduleLayoutRestore);

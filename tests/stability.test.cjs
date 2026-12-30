@@ -136,7 +136,7 @@ function swHarness(source=swSource) {
     delete:async name=>maps.delete(name),
   };
   const ctx=vm.createContext({self:{registration:{scope},addEventListener:(type,handler)=>handlers[type]=handler},
-    caches,fetch:fetchImpl,Response,Request,Headers,URL,console});
+    caches,fetch:fetchImpl,Response,Request,Headers,URL,console,setTimeout,clearTimeout});
   vm.runInContext(source,ctx);
   const cacheName=vm.runInContext("CACHE",ctx);
   const files=vm.runInContext("FILES",ctx);
@@ -1778,4 +1778,111 @@ test("favorite button updates in place without rebuilding the library or touchin
   assert.equal(ctx.pressed,"false");
   assert.equal(el.hidden,true);
   assert.deepEqual([...store.keys()],["favorites"]);
+});
+
+test("orientation changes discard edge and page gestures even before resize settles",()=>{
+  for(const mode of ["page","scroll"]){
+    const {ctx,run,el}=appContext();
+    const events={};
+    ctx.window={innerWidth:390,getSelection:()=>null};
+    ctx.document.addEventListener=(name,fn)=>events[name]=fn;
+    el.contains=()=>true;
+    el.classList={contains:()=>mode==="page"};
+    el.scrollTo=()=>{throw Error("unexpected page turn")};
+    ctx.setTimeout=()=>0;
+    run('let swipeStart=null;current=data[0];scheduleLayoutRestore=()=>{};showList=()=>{throw Error("unexpected exit")};stopNarration=()=>{}');
+    run(appSource.slice(appSource.indexOf('document.addEventListener("touchstart"'),appSource.indexOf('document.addEventListener("keydown"')));
+    const start=()=>events.touchstart({touches:[{clientX:10,clientY:30}]});
+    const finish=()=>events.touchend({changedTouches:[{clientX:170,clientY:30}]});
+    start();ctx.window.innerWidth=844;finish();
+    start();run("rotationChanged()");finish();
+    assert.equal(run("swipeStart"),null);
+  }
+});
+
+test("portrait to landscape and back restores a text anchor across late safe-area reflow",()=>{
+  for(const mode of ["page","scroll"]){
+    const {run,ctx,el,store}=appContext();
+    const frames=[];
+    let late;
+    ctx.requestAnimationFrame=fn=>frames.push(fn);
+    ctx.setTimeout=fn=>{late=fn;return 1};
+    ctx.window={innerWidth:390,innerHeight:844,scrollY:0,scrollTo(arg){this.scrollY=arg.top||0}};
+    el.clientWidth=390;
+    el.scrollWidth=5400;
+    el.scrollTo=({left})=>{el.scrollLeft=left};
+    el.getBoundingClientRect=()=>({left:0});
+    ctx.document.documentElement={scrollHeight:9000};
+    ctx.mode=mode;
+    ctx.inset=0;
+    run(`
+      let swipeStart=null;
+      current=data[0];store.set("readingMode",mode);
+      layoutKey=()=>window.innerWidth+":"+inset;
+      positionBlocks=()=>[{},{}];visibleAnchor=a=>a;
+      readerTop=()=>60+inset;pagePadding=()=>inset;
+      updatePageHeight=updateProgress=()=>{};
+      characterRect=(block,index)=>({
+        top:(window.innerWidth===390?1800:930)-window.scrollY,
+        left:(window.innerWidth===390?4:2)*window.innerWidth+inset+index-$("app").scrollLeft
+      });
+      readAnchor=()=>({block:0,offset:0});
+      readingPosition={id:current.id,mode,layout:layoutKey(),offset:0,anchor:{block:1,offset:7}};
+      rotationChanged();
+    `);
+    frames.shift()();
+    ctx.window.innerWidth=el.clientWidth=844;ctx.window.innerHeight=390;
+    run("onReadingScroll(mode);scheduleLayoutRestore()");
+    assert.equal(frames.length,1);
+    frames.shift()();
+    ctx.inset=24;late();frames.shift()();
+    assert.equal(mode==="page"?el.scrollLeft:ctx.window.scrollY,mode==="page"?1688:846);
+    ctx.window.innerWidth=el.clientWidth=390;ctx.window.innerHeight=844;ctx.inset=0;
+    run("rotationChanged()");frames.shift()();
+    assert.equal(mode==="page"?el.scrollLeft:ctx.window.scrollY,mode==="page"?1560:1740);
+    const saved=JSON.parse(store.get("readingPosition:"+data[0].id));
+    assert.deepEqual(saved.anchor,{block:1,offset:7});
+  }
+});
+
+test("stalled HTML and catalog requests use installed files without a network error",{timeout:2000},async()=>{
+  const h=swHarness(swSource.replace("NETWORK_WAIT_MS = 3000","NETWORK_WAIT_MS = 15"));
+  await h.lifecycle("install");await h.lifecycle("activate");
+  const stalled={clone:()=>new Promise(()=>{})};
+  h.network.set(h.key("?v=97"),stalled);
+  h.network.set(h.key("data/sutras.json"),stalled);
+  const shell=await h.request("?v=97",{mode:"navigate"});
+  assert.equal(await shell.text(),html);
+  const response=await h.request("data/sutras.json");
+  assert.equal(response.headers.get("X-Sutra-Offline"),"1");
+  assert.deepEqual(await response.json(),data);
+});
+test("a slow uncached first load still waits for valid online content",async()=>{
+  const h=swHarness(swSource.replace("NETWORK_WAIT_MS = 3000","NETWORK_WAIT_MS = 5"));
+  h.network.set(h.key("./"),{clone:()=>new Promise(resolve=>setTimeout(()=>resolve(new Response(html)),25))});
+  assert.equal(await (await h.request("./",{mode:"navigate"})).text(),html);
+});
+test("installed root shell covers an evicted index entry on an offline relaunch",async()=>{
+  const h=swHarness();await h.lifecycle("install");
+  h.maps.get(h.cacheName).delete(h.key("index.html"));h.setOffline(true);
+  assert.equal(await (await h.request("index.html?v=97",{mode:"navigate"})).text(),html);
+});
+
+test("offline restart serves byte-identical release files from the installed worker",async()=>{
+  const h=swHarness();
+  const payload=new Map();
+  for(const file of h.files){
+    const name=file==="./"?"index.html":file.split("?")[0];
+    const bytes=fs.readFileSync(path.join(root,"docs",name));
+    payload.set(file,bytes);
+    h.network.set(h.key(file),new Response(bytes));
+  }
+  await h.lifecycle("install");await h.lifecycle("activate");
+  h.network.clear();h.setOffline(true);
+  for(const [file,bytes] of payload){
+    const navigation=file==="./" || file==="index.html";
+    const response=await h.request(file+(navigation?"?v="+h.cacheName.slice(7):""),navigation?{mode:"navigate"}:{});
+    assert.equal(response.status,200,file);
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes),file);
+  }
 });
