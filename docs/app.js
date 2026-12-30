@@ -2247,6 +2247,16 @@ function backupRead(key,fallback) {
   const raw=localStorage.getItem(key);
   return raw===null ? fallback : JSON.parse(raw);
 }
+// Optional v2 provenance: only fingerprints, never duplicate built-in text.
+function backupBasis(book) {
+  const source=book.source??(book.id.startsWith("my-")?"사용자가 직접 추가한 경전입니다.":"");
+  return inkAnchors(book).join("|")+"/"+inkAnchors({paragraphs:[{ko:source}]})[0];
+}
+function backupFileInfo(data) {
+  const date=typeof data.createdAt==="string"?new Date(data.createdAt):null;
+  return "백업 형식 v"+data.version+(typeof data.appVersion==="string"&&/^v\d+$/.test(data.appVersion)?" · 앱 "+data.appVersion:"")+
+    (date&&Number.isFinite(date.getTime())?" · 생성 "+date.toLocaleString("ko-KR"):"");
+}
 function fullBackup() {
   const read=backupRead;
   const personal=read("mySutras",[]), folders=read("myFolders",[]);
@@ -2255,7 +2265,9 @@ function fullBackup() {
     const value=read(key);
     if(value!==undefined) settings[key]=value;
   }
-  const ids=new Set([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>s.id));
+  const known=[...sutras.filter(s=>!s.id.startsWith("my-")),...personal];
+  const catalogBasis=Object.fromEntries(known.map(book=>[book.id,backupBasis(book)]));
+  const ids=new Set(known.map(s=>s.id));
   // Include progress for built-ins even when their catalog is temporarily offline.
   for(let i=0;i<localStorage.length;i++) {
     const id=localStorage.key(i)?.match(/^(?:readingPosition|scroll|bookmarks|highlights|memos|audioPosition):(.+)$/)?.[1];
@@ -2271,7 +2283,9 @@ function fullBackup() {
     if(position || scroll!=null || bookmarks.length || audio || highlights.length || memos.length)
       books.push({id,position,scroll,bookmarks,audio,highlights,memos});
   }
-  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),personal,folders,plans:readPlans(),history:readReadingHistory(),
+  const version=$("app-version")?.textContent;
+  return {format:BACKUP_FORMAT,version:2,createdAt:new Date().toISOString(),
+    ...(/^v\d+$/.test(version||"")?{appVersion:version}:{}),catalogBasis,personal,folders,plans:readPlans(),history:readReadingHistory(),
     favorites:read("favorites",[]),recent:read("recentSutras",[]),last:read("last",null),settings,books};
 }
 function checkBackup(ok) {
@@ -2293,14 +2307,15 @@ function restorePlan(data) {
   const folders=read("myFolders",[]), personal=read("mySutras",[]);
   const counts={folders:0,personal:0,favorites:0,positions:0,audio:0,marks:0,reviews:0,highlights:0,memos:0,plans:0,history:0,settings:0,recent:0,last:0,skipped:0};
   const known=new Map([...sutras.filter(s=>!s.id.startsWith("my-")),...personal].map(s=>[s.id,s]));
-  const seen=new Set(), blocked=new Set();
+  const seen=new Set(), blocked=new Set(), issues=new Set();
+  const issue=(id,reason)=>issues.add((known.get(id)?.title||id)+" · "+reason);
   for(const f of data.folders) {
     checkBackup(typeof f?.id==="string" && f.id.startsWith("folder-") && !seen.has(f.id) &&
       typeof f.name==="string" && f.name.trim());
     seen.add(f.id);
     const existing=folders.find(x=>x.id===f.id);
     if(!existing) { folders.push({id:f.id,name:f.name});counts.folders++; }
-    else if(existing.name!==f.name) {blocked.add(f.id);counts.skipped++;}
+    else if(existing.name!==f.name) {blocked.add(f.id);counts.skipped++;issues.add(f.name+" · 같은 ID의 폴더 이름이 달라 기기 폴더 유지");}
   }
   for(const s of data.personal) {
     checkBackup(typeof s?.id==="string" && s.id.startsWith("my-") && !seen.has(s.id) &&
@@ -2309,7 +2324,9 @@ function restorePlan(data) {
     seen.add(s.id);
     const existing=known.get(s.id);
     if(existing) {
-      if(JSON.stringify(existing.paragraphs)!==JSON.stringify(s.paragraphs)) {
+      if(existing.paragraphs.length!==s.paragraphs.length || existing.paragraphs.some((p,i)=>
+        p.ko!==s.paragraphs[i].ko || (p.orig||"")!==(s.paragraphs[i].orig||""))) {
+        issue(s.id,"개인 경전 본문이 달라 기기 자료 유지");
         blocked.add(s.id);counts.skipped++;
       }
       continue;
@@ -2320,21 +2337,42 @@ function restorePlan(data) {
       folderId:!blocked.has(s.folderId)&&folders.some(f=>f.id===s.folderId)?s.folderId:null,
       paragraphs:s.paragraphs.map(p=>({ko:p.ko,...(p.orig?{orig:p.orig}:{})}))};
     personal.push(book);known.set(book.id,book);counts.personal++;
+    if(s.folderId && !book.folderId) issue(book.id,"원래 폴더와 연결할 수 없어 미분류로 추가");
   }
   if(counts.folders) put("myFolders",folders);
   if(counts.personal) put("mySutras",personal);
-  const plan={changes,before,counts,personal};
+  const plan={changes,before,counts,personal,issues,pendingAudio:new Map(),catalogSnapshot:new Map()};
   if(data.version===1) return plan;
   checkBackup(strings(data.favorites) && strings(data.recent) && (data.last===null||typeof data.last==="string") &&
     record(data.settings) && Array.isArray(data.books));
   const usable=id=>known.has(id)&&!blocked.has(id);
+  const basis=data.catalogBasis;
+  checkBackup(basis===undefined || (record(basis)&&Object.values(basis).every(v=>typeof v==="string"&&v.length>0)));
+  counts.unmatched=0;
+  // Old v2 files remain compatible; new exports must match the same content.
+  const matches=new Map();
+  function compatible(id) {
+    if(!usable(id)) {
+      if(!known.has(id)) issue(id,"기기에 해당 경전이 없어 기록 제외");
+      return false;
+    }
+    if(!matches.has(id)) {
+      const currentBasis=backupBasis(known.get(id));
+      if(!id.startsWith("my-")) plan.catalogSnapshot.set(id,currentBasis);
+      matches.set(id,basis===undefined || (Object.hasOwn(basis,id)&&basis[id]===currentBasis));
+    }
+    if(matches.get(id)) return true;
+    issue(id,Object.hasOwn(basis,id)?"본문·풀이 또는 출처가 달라 기록 제외":"백업에 본문 식별값이 없어 기록 제외");
+    counts.unmatched++;
+    return false;
+  }
   if(data.history!==undefined){
     checkBackup(validReadingHistory(data.history));
     const items=read(HISTORY_KEY,[]);
     checkBackup(validReadingHistory(items));
     const map=new Map(items.map(r=>[JSON.stringify([r.book,r.day]),r]));
     for(const r of data.history){
-      if(!usable(r.book)){counts.skipped++;continue;}
+      if(!compatible(r.book)){counts.skipped++;continue;}
       const key=JSON.stringify([r.book,r.day]),old=map.get(key);
       if(!old || old.progress<r.progress){map.set(key,{book:r.book,day:r.day,progress:r.progress});counts.history++;}
     }
@@ -2345,7 +2383,7 @@ function restorePlan(data) {
     const items=read(PLAN_KEY,[]);
     checkBackup(Array.isArray(items)&&items.every(validPlan));
     for(const p of data.plans) {
-      if(!usable(p.book)||known.get(p.book).paragraphs.length!==p.size) {counts.skipped++;continue;}
+      if(!compatible(p.book)||known.get(p.book).paragraphs.length!==p.size) {counts.skipped++;continue;}
       const old=items.find(x=>planKey(x)===planKey(p));
       if(!old) {items.push(p);counts.plans++;continue;}
       if(old.size!==p.size) {counts.skipped++;continue;}
@@ -2378,7 +2416,7 @@ function restorePlan(data) {
     checkBackup(typeof row?.id==="string" && !handled.has(row.id) && Array.isArray(row.bookmarks));
     const {id,position,scroll,audio}=row;
     handled.add(id);
-    if(!usable(id)) {counts.skipped++;continue;}
+    if(!compatible(id)) {counts.skipped++;continue;}
     const book=known.get(id);
     const blocks=book.paragraphs.flatMap(p=>p.orig?[p.ko,p.orig]:[p.ko]);
     if(book.source) blocks.push(book.source);
@@ -2402,7 +2440,10 @@ function restorePlan(data) {
     }
     if(audio) {
       const key=AUDIO_PREFIX+id;
-      const existing=unsavedAudio.get(key) || read(key);
+      const pending=unsavedAudio.get(key);
+      const saved=read(key);
+      plan.pendingAudio.set(key,JSON.stringify(pending??null));
+      const existing=pending || saved;
       if(!audioPoint(book,audio)) counts.skipped++;
       else if(existing!=null) {
         if(JSON.stringify(audio)!==JSON.stringify(existing)) counts.skipped++;
@@ -2417,7 +2458,7 @@ function restorePlan(data) {
         checkBackup(validMemo(m));
         const {anchor,text,updated}=m;
         if(saved.has(anchor)) {
-          if(saved.get(anchor)!==text) counts.skipped++;
+          if(saved.get(anchor)!==text) {counts.skipped++;issue(id,"같은 문단의 기기 메모 유지");}
           continue;
         }
         items.push({anchor,text,updated});
@@ -2438,7 +2479,7 @@ function restorePlan(data) {
         const {anchor,color}=item;
         if (!anchors.has(anchor)) {counts.skipped++;continue;}
         if (saved.has(anchor)) {
-          if (saved.get(anchor)!==color) counts.skipped++;
+          if (saved.get(anchor)!==color) {counts.skipped++;issue(id,"같은 문단의 기기 형광펜 유지");}
           continue;
         }
         items.push({anchor,color});
@@ -2460,7 +2501,7 @@ function restorePlan(data) {
           same.reviewedDay=mark.reviewedDay;
           counts.reviews++;
         }
-        if((mark.name && mark.name!==same.name) || (mark.color && mark.color!==same.color)) counts.skipped++;
+        if((mark.name && mark.name!==same.name) || (mark.color && mark.color!==same.color)) {counts.skipped++;issue(id,"같은 위치의 기기 책갈피 이름·색 유지");}
         continue;
       }
       let markId=mark.id;
@@ -2471,8 +2512,13 @@ function restorePlan(data) {
   }
   return plan;
 }
-function applyBackup({changes,before}) {
+function applyBackup({changes,before,pendingAudio=new Map(),catalogSnapshot=new Map()}) {
+  const catalog=new Map(sutras.map(b=>[b.id,b]));
+  for(const [id,basis] of catalogSnapshot) if(!catalog.has(id) || backupBasis(catalog.get(id))!==basis)
+    throw Error("경전 내용이 변경되었습니다. 파일을 다시 선택해 주세요.");
   const written=[];
+  for(const [key,raw] of pendingAudio) if(JSON.stringify(unsavedAudio.get(key)??null)!==raw)
+    throw Error("이어듣기 기록이 변경되었습니다. 파일을 다시 선택해 주세요.");
   for(const [key,raw] of before) if(localStorage.getItem(key)!==raw)
     throw Error("서재가 변경되었습니다. 파일을 다시 선택해 주세요.");
   try {
@@ -2494,7 +2540,7 @@ function exportBackup() {
   try {
     const data=fullBackup();
     restorePlan(data);
-    downloadText("경전-전체백업-"+data.createdAt.slice(0,10)+".json",JSON.stringify(data),"application/json");
+    downloadText("경전-전체백업-v2-"+data.createdAt.replace(/[:.]/g,"-")+".json",JSON.stringify(data),"application/json");
   } catch { alert("전체 백업을 만들지 못했습니다. 기기 저장소와 서재 데이터를 확인해 주세요."); }
 }
 async function restoreBackup(file) {
@@ -2503,7 +2549,15 @@ async function restoreBackup(file) {
     const plan=restorePlan(data), c=plan.counts;
     const summary=el("div",{className:"backup-preview"});
     const hint=textContent=>el("p",{className:"panel-hint",textContent});
-    summary.append(hint(data.version===1?"이전 형식의 파일에는 개인 경전과 폴더만 들어 있습니다.":"전체 백업 v2에서 새로 추가할 항목입니다."));
+    summary.append(hint(backupFileInfo(data)));
+    if(data.version===2) summary.append(hint(data.catalogBasis===undefined?"이전 v2 백업은 본문 식별값이 없어 위치·문단 호환성만 확인합니다.":"본문 식별값이 일치하지 않는 읽기·학습 기록 "+c.unmatched+"건은 제외합니다. 원본 백업은 변경하지 않습니다."));
+    if(plan.issues.size) {
+      const details=el("details",{className:"easy-guide"},[
+        el("summary",{textContent:"복원 전 확인할 내용 · "+plan.issues.size+"가지"})]);
+      for(const reason of plan.issues) details.append(hint(reason));
+      summary.append(details);
+    }
+    summary.append(hint(data.version===1?"이전 형식의 파일에는 개인 경전과 폴더만 들어 있습니다.":"전체 백업 v2에서 추가하거나 갱신할 항목입니다."));
     for(const [label,count] of [["개인 경전",c.personal],["폴더",c.folders],["즐겨찾기",c.favorites],
       ["최근 읽기",c.recent],["마지막 경전",c.last],["읽기 위치",c.positions],["이어듣기",c.audio],["책갈피",c.marks],["책갈피 복습 갱신",c.reviews],["형광펜",c.highlights],["개인 메모",c.memos],["읽기 계획",c.plans],["독서 기록",c.history],["설정",c.settings]]) {
       summary.append(el("div",{className:"backup-line"},[label,el("strong",{textContent:String(count)})]));
@@ -2918,7 +2972,7 @@ function showSettings() {
     const file=el("input",{type:"file",accept:".json,application/json",hidden:true});
     file.onchange=async()=>{if(file.files[0]) await restoreBackup(file.files[0]);file.value="";};
     restoreBtn.onclick=()=>file.click();
-    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 형광펜, 개인 메모, 읽기 계획, 독서 기록, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 개인 경전과 메모가 포함된 파일은 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
+    content.append(el("p",{className:"panel-hint",textContent:"개인 경전·폴더, 즐겨찾기, 책갈피, 형광펜, 개인 메모, 읽기 계획, 독서 기록, 최근 읽기, 읽기·듣기 위치와 설정을 저장합니다. 백업 v2에는 개인 경전과 메모가 암호화되지 않은 채 포함됩니다. 파일을 안전하게 보관하세요."}),exportBtn,restoreBtn,file);
   }
   openPanel("읽기 설정",content);
 }
