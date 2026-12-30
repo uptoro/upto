@@ -496,3 +496,18 @@ body.focus-mode #toast { bottom:calc(var(--focus-reserve, 64px) + 8px); }
 .study-prompt label { display:block; font-size:14px; font-weight:600; margin-top:8px; }
 .study-prompt select,.study-prompt textarea { display:block; margin-top:4px; font-weight:400; color:var(--fg); }
 .study-prompt textarea { line-height:1.5; resize:vertical; max-height:34dvh; user-select:text; -webkit-user-select:text; }
+
+/* Keep home controls clear of landscape cutouts. */
+body:not(.reading-open) :is(#bar, #app) {
+  padding-left:max(16px, calc(env(safe-area-inset-left, 0px) + 8px));
+  padding-right:max(16px, calc(env(safe-area-inset-right, 0px) + 8px));
+}
+#app-version { left:calc(env(safe-area-inset-left, 0px) + 7px); }
+#toast { pointer-events:none; }
+#reader-dock .progress-row button { min-width:44px; min-height:44px; }
+@media (orientation:landscape) and (max-height:480px) {
+  #reader-dock .progress-row { min-width:208px; gap:2px; }
+  #reader-dock #audio-track { min-width:224px; }
+  #reader-dock { flex-wrap:wrap; }
+  #reader-dock .reader-actions { min-width:min(100%, 280px); }
+}

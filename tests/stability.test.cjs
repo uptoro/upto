@@ -1672,3 +1672,39 @@ test("clipboard denial selects the complete question and reports manual copy",as
   assert.match(f.status.textContent,/직접 복사/);
   assert.equal(f.copy.disabled,false);
 });
+
+test("reader navigation tolerates blocked history writes and keeps version query",()=>{
+  const {ctx,run}=appContext();
+  const urls=[];
+  ctx.location={pathname:"/upto/",search:"?v=95",hash:"#book"};
+  ctx.history={replaceState:(_,__,url)=>{urls.push(url);throw new DOMException("blocked","SecurityError");}};
+  ctx.console={warn:()=>{}};
+  run('syncReaderAddress("book");syncReaderAddress("");syncReaderAddress("next")');
+  assert.deepEqual(urls,["/upto/?v=95","/upto/?v=95#next"]);
+  assert.match(appSource,/\$\("reader-back"\).onclick = showList/);
+});
+test("offline launch resolves all linked assets, icon and full searchable catalog",async()=>{
+  const h=swHarness();
+  await h.lifecycle("install");
+  await h.lifecycle("activate");
+  h.setOffline(true);
+  const shell=await (await h.request("./?v="+h.cacheName.slice(7),{mode:"navigate"})).text();
+  assert.equal(shell,html);
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,"docs/manifest.webmanifest"),"utf8"));
+  const assets=[...shell.matchAll(/<(?:script|link) [^>]*?(?:href|src)="([^"]+)"/g)].map(m=>m[1]);
+  for(const file of new Set([...assets,...manifest.icons.map(i=>i.src)])){
+    assert.ok(fs.statSync(path.join(root,"docs",file.split("?")[0])).size);
+    assert.equal((await h.request(file))?.status,200,file);
+  }
+  const response=await h.request("data/sutras.json?refresh=1");
+  assert.equal(response.headers.get("X-Sutra-Offline"),"1");
+  const {ctx,run}=appContext();
+  ctx.catalog=await response.json();
+  assert.deepEqual(ctx.catalog,data);
+  for(const [query,scope] of [["부처","ko"],["佛","orig"]]){
+    ctx.q=query;ctx.scope=scope;
+    const result=run("findPassages(catalog,q,scope)");
+    assert.ok(result.count>0);
+    assert.equal(result.hits.length,Math.min(40,result.count));
+  }
+});

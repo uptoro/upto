@@ -498,7 +498,6 @@ async function loadBuiltinSutras(url = "data/sutras.json") {
 async function refreshList() {
   // 현재 경전 화면이나 URL 해시를 유지하지 않고 홈 목록으로 돌아간 뒤
   // 최신 기본 경전 목록을 다시 받아온다. 사용자가 추가한 경전은 보존한다.
-  history.replaceState(null, "", location.pathname + location.search);
   showList();
   const request = ++refreshRequest;
   try {
@@ -519,6 +518,16 @@ async function refreshList() {
   }
 }
 
+// URL updates can be throttled by the browser. Keep navigation usable.
+function syncReaderAddress(id) {
+  const hash = id ? "#" + id : "";
+  if (location.hash === hash) return;
+  try {
+    history.replaceState(null, "", location.pathname + location.search + hash);
+  } catch (error) {
+    console.warn("읽기 주소 갱신 실패", error.name);
+  }
+}
 function showList() {
   stopNarration();
   globalThis.CSS?.highlights?.delete("passage");
@@ -534,7 +543,7 @@ function showList() {
   $("focus-exit").hidden = true;
   $("focus-toggle").setAttribute("aria-pressed", "false");
   document.body.classList.remove("reading-open", "focus-mode");
-  history.replaceState(null, "", "#");
+  syncReaderAddress("");
   $("title").textContent = "경전 읽기";
   $("back").hidden = true;
   $("tools").hidden = true;
@@ -1330,7 +1339,7 @@ function openSutra(id,sharedRow=null,origin="공유 구절") {
   $("reader-dock").hidden = false;
   document.body.classList.add("reading-open");
   if (!sharedRow) rememberOpened(id);
-  history.replaceState(null, "", "#" + id);
+  syncReaderAddress(id);
   $("title").textContent = s.title;
   $("back").hidden = false;
   $("tools").hidden = false;
@@ -2796,6 +2805,7 @@ function showBookmarks() {
 }
 
 let swipeStart = null;
+document.addEventListener("touchcancel", () => { swipeStart = null; }, { passive:true });
 $("listen").onclick = chooseSpeech;
 $("audio-toggle").onclick = toggleNarration;
 $("audio-follow").onclick = toggleFollow;
