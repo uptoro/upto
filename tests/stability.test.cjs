@@ -1708,3 +1708,74 @@ test("offline launch resolves all linked assets, icon and full searchable catalo
     assert.equal(result.hits.length,Math.min(40,result.count));
   }
 });
+
+test("library returns to an expanded search hit by book, field and character after reordering",()=>{
+  const {ctx,run,store}=appContext();
+  const element=()=>({
+    children:[],dataset:{},setAttribute(){},append(...kids){this.children.push(...kids)},
+    get childElementCount(){return this.children.length},
+    getBoundingClientRect(){return {top:230,height:60}},getClientRects(){return [1]},
+    focus(opts){this.focused=opts||true}
+  });
+  ctx.document.createElement=element;
+  ctx.box=element();
+  ctx.books=["a","b"].map(id=>({id,title:"마음",paragraphs:[{ko:"마음".repeat(60)}]}));
+  run('openSutra=id=>current=books.find(s=>s.id===id);jumpToAnchor=()=>{};renderMatches(box,books,"마음","ko")');
+  assert.equal(ctx.box.children[1].children.length,40);
+  ctx.box.children[2].onclick();
+  ctx.box.children[1].children[74].onclick();
+  assert.equal(run("libraryReturn.limit"),80);
+  assert.equal(run("current.id"),"b");
+  ctx.box=element();
+  run('renderMatches(box,books.reverse(),"마음","ko",false,libraryReturn.limit)');
+  const rows=ctx.box.children[1].children;
+  assert.equal(rows.length,80);
+  ctx.box.querySelectorAll=()=>rows;
+  ctx.document.getElementById=()=>({getBoundingClientRect:()=>({bottom:60})});
+  ctx.window={innerHeight:600,scrollY:300,scrollTo:(x,y)=>ctx.y=y};
+  rows[14].getBoundingClientRect=()=>({top:730,height:80});
+  run("restoreLibraryRow(box,libraryReturn)");
+  assert.equal(rows[14].focused.preventScroll,true);
+  assert.equal(ctx.y,800);
+  assert.equal(store.size,0);
+});
+test("return row is kept clear of the toolbar after rotation and missing rows fall back to home",()=>{
+  const {ctx,run}=appContext();
+  ctx.window={innerHeight:320,scrollY:0,scrollTo:(x,y)=>ctx.y=y};
+  ctx.document.getElementById=()=>({getBoundingClientRect:()=>({bottom:44})});
+  const row={dataset:{libraryKey:"x"},getBoundingClientRect:()=>({top:800,height:64}),getClientRects:()=>[1],focus(){}};
+  ctx.list={querySelectorAll:()=>[row]};
+  run('restoreLibraryRow(list,{key:"x",top:690})');
+  assert.equal(ctx.y,550);
+  run('restoreLibraryRow(list,{key:"x",top:0})');
+  assert.equal(ctx.y,750);
+  run('restoreLibraryRow(list,{key:"missing",top:0})');
+  assert.equal(ctx.y,0);
+});
+test("blocked storage still allows restart in both reading modes and does not fake favorite success",()=>{
+  const {ctx,run}=appContext();
+  ctx.localStorage.setItem=()=>{throw Error("quota")};
+  ctx.messages=[];
+  run('current=data[0];layoutKey=()=>"layout";toast=m=>messages.push(m);restorePosition=p=>globalThis.restart=p');
+  for(const mode of ["scroll","page"]){
+    ctx.mode=mode;
+    run('readingMode=()=>mode;restartFromBeginning()');
+    assert.equal(ctx.restart.mode,mode);
+    assert.equal(ctx.restart.offset,0);
+    assert.equal(ctx.restart.anchor.block,0);
+  }
+  run("toggleFavorite(current.id,{})");
+  assert.equal(ctx.messages.length,3);
+  assert.equal(run("favorites().length"),0);
+});
+test("favorite button updates in place without rebuilding the library or touching other keys",()=>{
+  const {ctx,run,store,el}=appContext();
+  ctx.btn={setAttribute:(k,v)=>ctx.pressed=v};
+  run("sutras=data;toggleFavorite(data[0].id,btn)");
+  assert.equal(ctx.pressed,"true");
+  assert.equal(el.textContent,"1");
+  run("toggleFavorite(data[0].id,btn)");
+  assert.equal(ctx.pressed,"false");
+  assert.equal(el.hidden,true);
+  assert.deepEqual([...store.keys()],["favorites"]);
+});

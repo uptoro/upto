@@ -528,7 +528,32 @@ function syncReaderAddress(id) {
     console.warn("읽기 주소 갱신 실패", error.name);
   }
 }
+// Session-only return point. A hit is identified by its text location, not
+// its rank, since opening a book can reorder the recent list.
+let libraryReturn = null;
+function libraryKey(id,hit) {
+  return JSON.stringify([id,hit?.label,hit?.block,hit?.offset]);
+}
+function enterFromLibrary(button,id,limit=40) {
+  libraryReturn={key:button.dataset.libraryKey,top:button.getBoundingClientRect().top,limit};
+  openSutra(id);
+}
+function restoreLibraryRow(results,point) {
+  const row=point && [...results.querySelectorAll("[data-library-key]")].find(
+    button=>button.dataset.libraryKey===point.key);
+  if (!row || !row.getClientRects().length) {
+    window.scrollTo(0,0);
+    return;
+  }
+  const rect=row.getBoundingClientRect();
+  const min=$("bar").getBoundingClientRect().bottom+6;
+  const top=Math.max(min,Math.min(point.top,window.innerHeight-rect.height-6));
+  window.scrollTo(0,window.scrollY+rect.top-top);
+  row.focus({preventScroll:true});
+}
 function showList() {
+  const point=current ? libraryReturn : null;
+  libraryReturn=null;
   stopNarration();
   globalThis.CSS?.highlights?.delete("passage");
   flushPosition();
@@ -607,8 +632,8 @@ function showList() {
   }
   app.append(intro, actions,el("div",{className:"reading-history-links"},studyButtons), el("div",{id:"home-resume"}), el("section",{id:"daily-slot"}), el("div",{className:"search-line"},[scope,search]), tabs, results);
   updateDaily();
-  renderLibrary(results);
-  window.scrollTo(0, 0);
+  renderLibrary(results,point?.limit);
+  restoreLibraryRow(results,point);
 }
 let libraryScope = "all";
 function scopePicker(value, change, reader=false) {
@@ -671,8 +696,7 @@ function highlightPassage(hit) {
     selection?.addRange(range);
   }
 }
-function renderMatches(container,items,query,scope,reader=false) {
-  let limit=40;
+function renderMatches(container,items,query,scope,reader=false,limit=40) {
   const results=el("div",{className:"passage-results"});
   const status=el("div",{className:"match-count",role:"status"});
   const more=el("button",{className:"panel-button more-hits",type:"button"});
@@ -690,8 +714,9 @@ function renderMatches(container,items,query,scope,reader=false) {
         el("mark",{textContent:text.slice(offset,end)}),
         text.slice(end,end+36)+(end+36<text.length?"…":"")
       ]);
+      if(!reader) button.dataset.libraryKey=libraryKey(hit.id,hit);
       button.onclick=()=>{
-        if(!reader) openSutra(hit.id);
+        if(!reader) enterFromLibrary(button,hit.id,limit);
         if(block!==null) jumpToAnchor({block,offset},hit);
       };
       results.append(button);
@@ -1048,7 +1073,7 @@ function bulkCollapse(previous, keys, collapse) {
   const active = new Set(keys);
   return [...new Set([...previous.filter(k=>!active.has(k)), ...(collapse ? keys : [])])];
 }
-function renderLibrary(container = $("library-results")) {
+function renderLibrary(container = $("library-results"),limit=40) {
   if (!container) return;
   container.replaceChildren();
   const q = libraryQuery.trim();
@@ -1070,7 +1095,7 @@ function renderLibrary(container = $("library-results")) {
   if (q) {
     toolbar.firstChild.textContent="검색 결과";
     container.append(toolbar);
-    renderMatches(container,list,q,libraryScope);
+    renderMatches(container,list,q,libraryScope,false,limit);
     return;
   }
   container.append(toolbar);
@@ -1246,6 +1271,25 @@ function showImportForm() {
   titleInput.focus();
 }
 
+function toggleFavorite(id,button) {
+  const ids=favorites(), exists=ids.includes(id);
+  const next=exists ? ids.filter(x=>x!==id) : [id,...ids];
+  try { store.set("favorites",next); }
+  catch { toast("즐겨찾기를 저장하지 못했습니다. 기기 저장 공간과 브라우저 설정을 확인해 주세요."); return; }
+  if (libraryTab==="favorites") {
+    const rows=[...$("library-results").querySelectorAll(".favorite")];
+    const index=rows.indexOf(button);
+    renderLibrary();
+    const remaining=$("library-results").querySelectorAll(".favorite");
+    (remaining[index] || remaining[index-1] || $("count-favorites").parentElement).focus();
+    return;
+  }
+  button.setAttribute("aria-pressed",String(!exists));
+  button.textContent=exists?"☆":"★";
+  const count=$("count-favorites");
+  count.textContent=String(homeState(sutras,[],next).favorites);
+  count.hidden=count.textContent==="0";
+}
 function itemButton(s, cls = "") {
   const saved = store.get(POSITION_PREFIX + s.id, null);
   const b = el("button", { className: "item " + cls, type:"button" }, [
@@ -1257,14 +1301,11 @@ function itemButton(s, cls = "") {
     bar.firstChild.style.width=pct+"%";
     b.append(el("small",{className:"row-progress"},[bar,pct+"% 읽음"]));
   }
-  b.onclick = () => openSutra(s.id);
+  b.dataset.libraryKey=libraryKey(s.id);
+  b.onclick = () => enterFromLibrary(b,s.id);
   const row = el("div", { className: "item-row" }, [b]);
   const fav = el("button", { className:"favorite", type:"button", "aria-label":s.title+" 즐겨찾기", "aria-pressed":String(favorites().includes(s.id)), textContent:favorites().includes(s.id)?"★":"☆" });
-  fav.onclick = () => {
-    const ids=favorites(), exists=ids.includes(s.id);
-    store.set("favorites",exists?ids.filter(x=>x!==s.id):[...ids,s.id]);
-    renderLibrary();
-  };
+  fav.onclick = () => toggleFavorite(s.id,fav);
   row.append(fav);
   if (!s.id.startsWith("my-")) return row;
 
@@ -2804,6 +2845,14 @@ function showBookmarks() {
   openPanel("책갈피 목록",box);
 }
 
+function restartFromBeginning() {
+  previewAnchor=null;
+  try { store.set("scroll:" + current.id, 0); }
+  catch { toast("처음으로 이동합니다. 저장 공간이 부족하거나 저장이 제한되어 위치가 유지되지 않을 수 있습니다."); }
+  restorePosition({ id: current.id, mode: readingMode(), offset: 0,
+    anchor: { block: 0, offset: 0 }, layout: layoutKey() });
+}
+
 let swipeStart = null;
 document.addEventListener("touchcancel", () => { swipeStart = null; }, { passive:true });
 $("listen").onclick = chooseSpeech;
@@ -2912,9 +2961,7 @@ $("restart-reading").addEventListener("click", (event) => {
   cancelSave();
   if (layoutFrame !== null) cancelAnimationFrame(layoutFrame);
   layoutFrame = null;
-  store.set("scroll:" + current.id, 0);
-  restorePosition({ id: current.id, mode: readingMode(), offset: 0,
-    anchor: { block: 0, offset: 0 }, layout: layoutKey() });
+  restartFromBeginning();
 }, { passive: false });
 function changeFontSize(delta) {
   changeLayoutSetting("fs",Math.max(12,Math.min(42,readingAppearance().fs+delta)));
