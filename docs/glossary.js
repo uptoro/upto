@@ -31,10 +31,10 @@ const GLOSSARY = [
   ["방편","方便","가르침을 받아들이는 이의 형편과 이해 수준에 맞게 돕는 방법. 유마경에서는 보살의 실천 능력으로 설명한다.",[
     ["vimalakirti-intro","方便力","중생의 형편에 맞추어 가르침을 펼치는 방편","ABC_IT_K0119_T_001"]]],
   ["사성제","四聖諦","괴로움(고), 그 발생 원인(집), 괴로움의 소멸(멸), 그 소멸에 이르는 수행의 길(도)이라는 네 가지 진리.",[
-    ["sam-agama-four-truths","此苦聖諦","괴로움이라는 거룩한 진리","ABC_IT_K0650_T_001"],
-    ["sam-agama-four-truths","此苦集聖諦","괴로움이 일어나는 원인이라는 거룩한 진리","ABC_IT_K0650_T_001"],
-    ["sam-agama-four-truths","此苦滅聖諦","괴로움이 사라질 수 있다는 거룩한 진리","ABC_IT_K0650_T_001"],
-    ["sam-agama-four-truths","此苦滅道跡聖諦","괴로움의 소멸에 이르는 길이라는 거룩한 진리","ABC_IT_K0650_T_001"]]]
+    ["sam-agama-379","苦聖諦知當復知","괴로움의 성스러운 진리는 알고도 다시 깊이 알아야 한다","T0099_015"],
+    ["sam-agama-379","苦集聖諦已知當斷","그 원인을 끊어야 한다","T0099_015"],
+    ["sam-agama-379","此苦滅聖諦已知當作證","이를 몸소 실현해야 한다","T0099_015"],
+    ["sam-agama-379","此苦滅道跡聖諦已知當修","그 길을 닦아야 한다","T0099_015"]]]
 ];
 function glossaryRows(books,query="",onlyBook="") {
   if(typeof TOPIC_SOURCES==="undefined") return [];
@@ -73,10 +73,10 @@ function showGlossary(book=null,query="") {
     for(const {term,han,meaning,evidence} of rows) {
       const card=el("section",{className:"glossary-card"},[
         el("h3",{textContent:term+" ("+han+")"}),el("p",{textContent:meaning})]);
-      const is379=evidence.some(r=>r.book.id==="sam-agama-four-truths");
+      const is379=evidence.some(r=>r.book.id==="sam-agama-379");
       if(is379) {
-        card.append(el("p",{className:"glossary-note",textContent:"잡아함경 제379경 대조본에서 집·멸·도는 한 문장에 이어집니다. 아래 한문은 앱에서 항목별로 나누어 풀어 쓴 문단의 일부입니다."}));
-        card.append(el("a",{href:"https://www.dhammatalks.net/suttacentral/sc2016/sc/lzh/sa379.html",target:"_blank",rel:"noopener noreferrer",textContent:"제379경 한문 대조본 ↗"}));
+        card.append(el("p",{className:"glossary-note",textContent:"제379경의 첫 관찰에서는 집·멸·도가 한 문장에 이어집니다. 아래 네 구절은 둘째 관찰에서 각각의 수행 과제를 밝힙니다."}));
+        card.append(el("a",{href:evidence[0].source,target:"_blank",rel:"noopener noreferrer",textContent:"제379경 한문 대조본 ↗"}));
       }
       for(const {book,index,orig,ko,source} of evidence) {
         const row=passageOutline(book)[index];

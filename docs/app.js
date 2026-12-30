@@ -2306,6 +2306,8 @@ function backupBasis(book) {
 }
 // V97 ended after verse two. Verify the exact old text before accepting
 // old records, and move its trailing source anchor past the added paragraphs.
+const SA379_V98="82-1816724964-0|137-45565225-0|91-3162094718-0|90-1712480383-0|95-2839867741-0|147-683791594-0|192-3262889920-0/317-3279838044-0";
+const SA379_ARCHIVE="82-1816724964-0|137-45565225-0|91-3162094718-0|90-1712480383-0|95-2839867741-0|147-683791594-0|192-3262889920-0/135-2553556200-0";
 const PAIR_V97="123-3342229824-0|120-177342661-0/203-1052647312-0";
 function extendedPair(book) {
   return book?.id==="dhammapada-pair" && book.paragraphs.length>2 &&
@@ -2433,7 +2435,8 @@ function restorePlan(data) {
     if(!matches.has(id)) {
       const currentBasis=backupBasis(known.get(id));
       if(!id.startsWith("my-")) plan.catalogSnapshot.set(id,currentBasis);
-      matches.set(id,basis===undefined || (Object.hasOwn(basis,id)&&(basis[id]===currentBasis || (basis[id]===PAIR_V97 && extendedPair(known.get(id))))));
+      matches.set(id,basis===undefined || (Object.hasOwn(basis,id)&&(basis[id]===currentBasis ||
+        (id==="sam-agama-four-truths" && basis[id]===SA379_V98 && currentBasis===SA379_ARCHIVE) || (basis[id]===PAIR_V97 && extendedPair(known.get(id))))));
     }
     if(matches.get(id)) return true;
     issue(id,Object.hasOwn(basis,id)?"본문·풀이 또는 출처가 달라 기록 제외":"백업에 본문 식별값이 없어 기록 제외");

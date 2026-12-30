@@ -8,7 +8,8 @@ const SUTRA_PARTS = {
   "samantabhadra-vows":[[1,"40권본 · 제40권 보현행원품"]],
   "vimalakirti-intro":[[1,"제1품 불국품"]],
   "mahayana-mahaparinirvana":[[1,"제1권 수명품"]],
-  "sam-agama-four-truths":[[1,"잡아함경 · 제15권 제379경"]],
+  "sam-agama-four-truths":[[1,"제379경 · 구판 재구성"]],
+  "sam-agama-379":[[1,"제379경 · 설법의 자리"],[2,"첫 관찰 · 네 진리","爾時，世尊告五比丘"],[4,"둘째 관찰 · 수행 과제","「復次，苦聖諦"],[8,"셋째 관찰 · 수행의 완성","「復次，比丘"],[12,"삼전십이행과 깨달음","「諸比丘"],[13,"교진여의 깨달음","爾時，世尊說"],[17,"법륜을 굴린 소식","尊者阿若"]],
   "sam-agama-anatta":[[1,"잡아함경 · 제2권 제34경"]],
   "ksitigarbha-vow":[[1,"제1품 도리천궁신통품"],[13,"제2품 분신집회품","爾時，百千萬億"]],
   "medicine-buddha-vow":[[17,"본문 · 열두 서원 이후","曼殊室利"]],
@@ -22,7 +23,7 @@ const SUTRA_PARTS = {
   "golden-light-sutra":[[1,"제1권 서품"],[8,"제1권 여래수량품","爾時，王舍大城有一"],[17,"제10권 사신품","我於過去行菩薩道"]]
 };
 const SUTRA_SERIES=[
-  ["lotus-sutra","pumenpin"],["sam-agama-anatta","sam-agama-four-truths"]
+  ["lotus-sutra","pumenpin"],["sam-agama-anatta","sam-agama-379","sam-agama-four-truths"]
 ];
 function bookSections(book) {
   const parts=[], starts=new Map();

@@ -1934,3 +1934,10 @@ test("same IDs with fewer paragraphs cannot roll back offline chapters",async()=
   assert.equal(res.headers.get("X-Sutra-Offline"),"1");
   assert.deepEqual(await res.json(),data);
 });
+
+test("SA379 archive accepts only the matching prior backup and retains its source bookmark",()=>{
+  const {run}=appContext();
+  run('sutras=data;const archive=data.find(b=>b.id==="sam-agama-four-truths"),file=fullBackup();file.catalogBasis[archive.id]=SA379_V98;file.books=[{id:archive.id,bookmarks:[{id:"a",snippet:"출처",date:1,anchor:{block:12,offset:3}}]}]');
+  assert.equal(run("restorePlan(file).counts.marks"),1);
+  assert.equal(run('file.catalogBasis[archive.id]+="x";restorePlan(file).counts.marks'),0);
+});
