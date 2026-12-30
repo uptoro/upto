@@ -1607,3 +1607,68 @@ test("backup merges newer bookmark reviews without replacing local edits",()=>{
   assert.equal(b.run('bookmarks("heart")[0].reviewedDay'),b.run("koreaDay()"));
   assert.throws(()=>b.run('source.reviewedDay="bad";restorePlan(file)'));
 });
+
+test("study questions preserve exact public text, sources and paragraph URLs",()=>{
+  const {run,ctx}=appContext();
+  let count=0;
+  for(const book of data){
+    ctx.book=book;
+    book.paragraphs.forEach((p,i)=>{
+      ctx.n=i+1;
+      const value=run('studyPrompt(book,n,0)');
+      if(!p.orig?.trim()||book.id==="sam-agama-four-truths"||book.id==="sample-long"||!book.source?.includes("https://")){
+        assert.equal(value,"");return;
+      }
+      for(const part of [p.orig,p.ko,book.source,run("passageURL(book,n)")])assert.ok(value.includes(part));
+      count++;
+    });
+  }
+  assert.ok(count>=321);
+});
+test("private, missing-source, invalid paragraph and unknown question requests are excluded",()=>{
+  const {run}=appContext();
+  for(const expr of ['{...data[0],id:"my-private"}','{...data[0],source:""}','null'])
+    assert.equal(run('studyPrompt('+expr+',1,0)'),"");
+  for(const pair of ["0,0","1.5,0","1,-1","1,4","9999,1"])assert.equal(run('studyPrompt(data[0],'+pair+')'),"");
+});
+function promptFixture(){
+  const env=appContext(()=>{throw Error("unexpected network request")});
+  const {ctx,store,run}=env;
+  store.set("memos:heart","private note");
+  store.set("readingPosition:heart","saved progress");
+  ctx.openPanel=(_,box)=>{env.box=box};
+  ctx.document.createElement=tag=>({tag,value:"",children:[],setAttribute(){},focus(){},select(){},
+    setSelectionRange(start,end){env.selection=[start,end]},
+    append(...items){this.children.push(...items);if(tag==="select"&&!this.value)this.value=items[0].value}});
+  env.copies=[];
+  ctx.navigator={clipboard:{writeText:async v=>env.copies.push(v)}};
+  run("showStudyPrompt(data[0],1)");
+  const [,,pick,mode,preview,copy,status]=env.box.children;
+  return Object.assign(env,{pick:pick.children[1],mode:mode.children[1],preview:preview.children[1],copy,status});
+}
+test("only an explicit click copies the visible study question and no personal state",async()=>{
+  const {copies,pick,mode,preview,copy,status,store,run}=promptFixture();
+  const before=[...store];
+  pick.value="2";pick.onchange();
+  const variants=new Set();
+  for(let i=0;i<4;i++){
+    mode.value=String(i);mode.onchange();
+    assert.equal(preview.value,run('studyPrompt(data[0],2,'+i+')'));
+    variants.add(preview.value);
+  }
+  assert.equal(variants.size,4);
+  assert.deepEqual(copies,[]);
+  await copy.onclick();
+  assert.deepEqual(copies,[preview.value]);
+  assert.doesNotMatch(copies[0],/private note|saved progress/);
+  assert.match(status.textContent,/복사했습니다/);
+  assert.deepEqual([...store],before);
+});
+test("clipboard denial selects the complete question and reports manual copy",async()=>{
+  const f=promptFixture();
+  f.ctx.navigator.clipboard.writeText=async()=>{throw Error("denied")};
+  await f.copy.onclick();
+  assert.deepEqual(f.selection,[0,f.preview.value.length]);
+  assert.match(f.status.textContent,/직접 복사/);
+  assert.equal(f.copy.disabled,false);
+});
