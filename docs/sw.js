@@ -1,5 +1,5 @@
-const CACHE = "sutra-v102";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=102", "app.js?v=102", "daily.js?v=102", "topics.js?v=102", "glossary.js?v=102", "guides.js?v=102", "sections.js?v=102", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v103";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=103", "app.js?v=103", "daily.js?v=103", "topics.js?v=103", "glossary.js?v=103", "guides.js?v=103", "sections.js?v=103", "hanja.js?v=103", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -50,6 +50,7 @@ self.addEventListener("install", e => e.waitUntil((async () => {
           !html.includes('daily.js?v=' + VERSION + '"') ||
           !html.includes('topics.js?v=' + VERSION + '"') ||
           !html.includes('guides.js?v=' + VERSION + '"') ||
+          !html.includes('hanja.js?v=' + VERSION + '"') ||
           !html.includes('sections.js?v=' + VERSION + '"') ||
           !html.includes('glossary.js?v=' + VERSION + '"') ||
           !html.includes('>v' + VERSION + '<')) throw Error("Release shell version mismatch");
@@ -162,5 +163,5 @@ self.addEventListener("fetch", e => {
   const path = url.pathname.slice(SCOPE.pathname.length);
   if (path === "data/sutras.json") e.respondWith(readData(request));
   else if (request.mode === "navigate" && (path === "" || path === "index.html")) e.respondWith(readNavigation(request));
-  else if (["daily.js", "topics.js", "app.js", "glossary.js", "guides.js", "sections.js", "style.css", "icon.svg", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
+  else if (["daily.js", "topics.js", "app.js", "glossary.js", "guides.js", "sections.js", "hanja.js", "style.css", "icon.svg", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
 });

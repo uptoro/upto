@@ -264,21 +264,71 @@ function updatePageHeight() {
 }
 function layoutKey() {
   const app = $("app"), appearance=readingAppearance();
-  return [readingMode(), textView, window.innerWidth, window.innerHeight,
+  return [readingMode(), textView, showHanja && typeof hanjaSounds==="function", window.innerWidth, window.innerHeight,
     app.clientWidth, readingMode() === "page" ? app.clientHeight : 0,
     $("bar").offsetHeight, $("font-tools").offsetHeight, $("reader-dock").offsetHeight, focusReserve(),
     appearance.id, appearance.fs, JSON.stringify(appearance.style), pagePadding()].join(":");
 }
 
+// Keep DOM text identical to the original. Only CSS draws the Korean hints.
+// Index the text nodes by UTF-16 offset, as used by saved positions and search.
+const readingNodes=new WeakMap();
+let showHanja=store.get("showHanja",true)!==false;
+function setHanjaHints(block,enabled) {
+  if(enabled===readingNodes.has(block)) return;
+  const text=block.textContent;
+  if(!enabled) {
+    block.textContent=text;
+    readingNodes.delete(block);
+    return;
+  }
+  const sounds=hanjaSounds(text),nodes=[],fragment=document.createDocumentFragment();
+  let index=0;
+  for(const char of text) {
+    const sound=sounds[index++];
+    const node=document.createTextNode(char);
+    if(sound) {
+      const span=el("span",{className:"hanja-unit"},[node]);
+      span.dataset.sound=sound;
+      fragment.append(span);
+    } else fragment.append(node);
+    nodes.push(node);
+    if(char.length===2) nodes.push(node);
+  }
+  block.replaceChildren(fragment);
+  readingNodes.set(block,nodes);
+}
+function updateHanjaHints(article) {
+  if(typeof hanjaSounds!=="function") return;
+  for(const block of article.querySelectorAll("p.orig")) setHanjaHints(block,showHanja);
+}
+function changeHanjaHints(enabled) {
+  if(current) flushPosition();
+  const saved=readingPosition;
+  showHanja=enabled;
+  try {store.set("showHanja",enabled);} catch {toast("이번 화면에만 독음 설정을 적용했습니다.");}
+  if(current) {
+    updateHanjaHints($("app").querySelector(".text"));
+    restorePosition(saved);
+  }
+}
+function blockLength(block) {
+  return readingNodes.get(block)?.length ?? block?.firstChild?.length ?? 0;
+}
+function textRange(block,start,end) {
+  if(start<0 || end<=start || end>blockLength(block)) return null;
+  const nodes=readingNodes.get(block);
+  const first=nodes?nodes[start]:block.firstChild;
+  const last=nodes?nodes[end-1]:first;
+  if(first?.nodeType!==3 || last?.nodeType!==3) return null;
+  const range=document.createRange();
+  range.setStart(first,nodes?0:start);
+  range.setEnd(last,nodes?last.length:end);
+  return range;
+}
 function characterRect(block, offset) {
-  // Each rendered body/original/source block has a single text node.
-  const node = block.firstChild;
-  if (!node || node.nodeType !== 3 || !node.length) return null;
-  const i = clamp(offset, node.length - 1);
-  const range = document.createRange();
-  range.setStart(node, i);
-  range.setEnd(node, i + 1);
-  return range.getClientRects()[0] || null;
+  const i=clamp(offset,blockLength(block)-1);
+  return textRange(block,i,i+1)?.getClientRects()[0] || null;
 }
 function readAnchor(mode, offset) {
   if (offset <= 1) return visibleAnchor({ block: 0, offset: 0 });
@@ -293,7 +343,7 @@ function readAnchor(mode, offset) {
     const block = blocks[i];
     if (block.hidden) continue;
     if (!Array.from(block.getClientRects()).some(afterEdge)) continue;
-    const length = block.firstChild?.length || 0;
+    const length = blockLength(block);
     if (!length) continue;
     // Find the first character on or after the visible line/column.
     let lo = 0, hi = length - 1;
@@ -305,7 +355,7 @@ function readAnchor(mode, offset) {
     if (afterEdge(characterRect(block, lo))) return { block: i, offset: lo };
   }
   const last = Math.max(0, blocks.length - 1);
-  return { block: last, offset: Math.max(0, (blocks[last]?.firstChild?.length || 1) - 1) };
+  return { block: last, offset: Math.max(0, (blockLength(blocks[last]) || 1) - 1) };
 }
 function currentOffset(mode) {
   return mode === "page" ? pageOffset($("app").scrollLeft) : clamp(window.scrollY, scrollMax());
@@ -698,11 +748,8 @@ function findPassages(items,query,scope,reader=false,limit=40) {
   return {hits,count,books};
 }
 function highlightPassage(hit) {
-  const node=positionBlocks()[hit.block]?.firstChild;
-  if(!node || node.nodeType!==3 || hit.offset+hit.length>node.length) return;
-  const range=document.createRange();
-  range.setStart(node,hit.offset);
-  range.setEnd(node,hit.offset+hit.length);
+  const range=textRange(positionBlocks()[hit.block],hit.offset,hit.offset+hit.length);
+  if(!range) return;
   if(globalThis.CSS?.highlights && globalThis.Highlight) {
     CSS.highlights.set("passage",new Highlight(range));
   } else {
@@ -1424,6 +1471,8 @@ function openSutra(id,sharedRow=null,origin="공유 구절") {
     window.scrollTo(0, legacy.offset);
     legacy.anchor = readAnchor("scroll", window.scrollY);
   }
+  showHanja=store.get("showHanja",true)!==false;
+  updateHanjaHints(box);
   applyTextView(store.get("textView","both"));
   applyReadingMode();
   if (sharedRow) {
@@ -2305,6 +2354,7 @@ const settingChecks = {
       Object.hasOwn(READING_PRESETS,id) && record(p) && settingChecks.fs(p.fs) &&
       settingChecks.theme(p.theme) && settingChecks.readerStyle(p.style)),
   fs:v=>inRange(v,12,42), theme:v=>THEMES.includes(v),
+  showHanja:v=>typeof v==="boolean",
   textView:v=>TEXT_VIEWS.includes(v),
   readingMode:v=>["scroll","page"].includes(v),
   librarySort:v=>["default","title","recent","new"].includes(v),
@@ -3177,6 +3227,9 @@ function showSettings() {
   content.append(presetPicker());
   const {style:st,theme,fs,id}=readingAppearance();
   selectSetting("읽기 방식","mode",[["scroll","세로 스크롤"],["page","좌우 페이지"]],readingMode(),(_key,value)=>changeMode(value));
+  selectSetting("한자 옆 한글 독음","showHanja",[["on","표시"],["off","숨기기"]],
+    (current?showHanja:store.get("showHanja",true))?"on":"off",(_,value)=>changeHanjaHints(value==="on"));
+  content.append(el("p",{className:"panel-hint",textContent:"한문 원문에 작은 글씨로 읽는 법을 표시합니다. 문맥이나 독송 전통에 따라 독음이 다를 수 있습니다."}));
   selectSetting("화면 색상","theme",[["light","연한 녹색"],["white","흰색"],["sepia","종이색"],["dark","야간"]],theme);
   selectSetting("글꼴","family",[["sans","고딕"],["serif","명조"],["mono","고정폭"]],st.family);
   selectSetting("글자 굵기","weight",[["400","보통"],["600","굵게"]],st.weight);

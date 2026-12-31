@@ -528,3 +528,24 @@ body:not(.reading-open) :is(#bar, #app) {
 .section-controls select { flex:1; min-width:0; font-size:16px; }
 .section-controls button,.section-link.panel-button { font-size:13px; font-weight:650; }
 .section-link.panel-button { margin:0 0 6px; }
+
+/* Each character travels with its reading, even at a column boundary. */
+.text .orig .hanja-unit {
+  display:inline-block;
+  white-space:nowrap;
+  break-inside:avoid;
+}
+.text .orig .hanja-unit::after {
+  content:attr(data-sound);
+  content:attr(data-sound) / "";
+  font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+  font-size:max(10px,.58em);
+  font-weight:500;
+  vertical-align:.18em;
+  line-height:1;
+  letter-spacing:normal;
+  margin-inline:.09em .32em;
+  color:var(--accent);
+  -webkit-user-select:none;
+  user-select:none;
+}
