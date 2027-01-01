@@ -205,22 +205,86 @@ for(const term of [
   const [word,sound]=term.split(" ");
   HANJA_TERMS.set(word,sound);
 }
+// Buddhist readings for the displayed hints; do not change the source text.
+// Sources for the recitation/terminology choices are recorded in the review.
+const HANJA_READING_REVISION = 2;
+const HANJA_BUDDHIST_READINGS = new Map([
+  ["著","착"], ["着","착"], ["諦","제"], ["六","육"],
+]);
+// Explicit terms take priority over the Buddhist default and Unihan readings.
+for (const entry of [
+  // Wearing, touching, attachment; contrast with writing/being renowned.
+  "著衣 착의", "著地 착지", "無所著 무소착", "不著 불착",
+  "貪著 탐착", "染著 염착", "著境 착경", "著空 착공", "著我 착아",
+  "執著 집착", "愛著 애착", "著鮮潔衣 착선결의",
+  "著述 저술", "著作 저작", "著書 저서", "著名 저명",
+  "編著 편저", "著者名 저자명",
+  // Heart Sutra: the mantra reading is only used in the mantra itself.
+  "罣礙 가애", "菩提薩婆訶 모지사바하", "菩提娑婆訶 모지사바하",
+  "聖諦 성제", "諦聽 제청", "諦觀 제관", "見諦 견제",
+  // Conventional readings of phrases and transliterated names.
+  "飯食訖 반사흘", "阿蘭那 아란나", "不也 불야",
+  "寧為 영위", "寧見 영견", "寧爲 영위", "安寧 안녕",
+  "婆羅門 바라문", "優婆塞 우바새", "優婆夷 우바이",
+  "兜率 도솔", "兜率陀天 도솔타천", "拘隣 구린", "拘鄰 구린",
+  "阿若拘隣 아야구린", "阿若拘鄰 아야구린", "阿若憍陳如 아야교진여",
+  "楞伽 능가", "那蘭陀 나란타", "樂小法 요소법",
+  "結加趺坐 결가부좌", "結跏趺坐 결가부좌", "龍神 용신",
+  "天龍 천룡", "羅漢 나한", "輪轉 윤전", "念念 염념",
+  "禮敬 예경", "禮拜 예배", "利樂 이락", "涕淚 체루",
+]) {
+  const [term, sound] = entry.split(" ");
+  HANJA_TERMS.set(term, sound);
+}
+
+// A compatibility ideograph may match the same term, without changing its
+// original glyph or the fallback reading in the original Unihan table.
+function hanjaMatchChar(char) {
+  return char === "着" ? "著" : /\p{Script=Han}/u.test(char) ? char.normalize("NFKC") : char;
+}
+const HANJA_MATCH_TERMS = new Map();
+let HANJA_MAX_TERM_LENGTH = 0;
+for (const [term, sound] of HANJA_TERMS) {
+  const letters = Array.from(term, hanjaMatchChar);
+  if (letters.length !== Array.from(sound).length) {
+    throw new Error("Invalid hanja reading length: " + term);
+  }
+  HANJA_MATCH_TERMS.set(letters.join(""), sound);
+  HANJA_MAX_TERM_LENGTH = Math.max(HANJA_MAX_TERM_LENGTH, letters.length);
+}
+
 function hanjaSounds(text) {
-  const sounds=[];
-  for(let i=0;i<text.length;) {
-    let word="";
-    for(let n=Math.min(4,text.length-i);n>=2;n--) {
-      const part=text.slice(i,i+n);
-      if(HANJA_TERMS.has(part)){word=part;break;}
+  const chars = Array.from(text);
+  const match = chars.map(hanjaMatchChar);
+  const sounds = [];
+  for (let i = 0; i < chars.length;) {
+    let count = 0;
+    let reading = "";
+    // Longest match, by Unicode code point, not UTF-16 code unit.
+    for (let n = Math.min(HANJA_MAX_TERM_LENGTH, chars.length - i); n >= 2; n--) {
+      const term = match.slice(i, i + n).join("");
+      if (HANJA_MATCH_TERMS.has(term)) {
+        count = n;
+        reading = HANJA_MATCH_TERMS.get(term);
+        break;
+      }
     }
-    if(word) {
-      sounds.push(...HANJA_TERMS.get(word));
-      i+=word.length;
+    if (count) {
+      sounds.push(...reading);
+      i += count;
+      continue;
+    }
+    // A final 不 in an explicit yes/no question reads 부, not the
+    // negative prefix 불. Do not touch standalone 不 or 不也.
+    const questionEnd = /^[？?]$/.test(chars[i + 1] || "") ||
+      (chars[i + 1] === "。" && /^答[曰言]/u.test(match.slice(i + 2, i + 4).join("")));
+    if (match[i] === "不" && i > 0 && /\p{Script=Han}/u.test(chars[i - 1]) && questionEnd) {
+      sounds.push("부");
     } else {
-      const char=String.fromCodePoint(text.codePointAt(i));
-      sounds.push(HANJA_READINGS.get(char)||"");
-      i+=char.length;
+      sounds.push(HANJA_BUDDHIST_READINGS.get(match[i]) ||
+        HANJA_READINGS.get(chars[i]) || HANJA_READINGS.get(match[i]) || "");
     }
+    i++;
   }
   return sounds;
 }

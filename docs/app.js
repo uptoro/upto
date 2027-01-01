@@ -264,7 +264,7 @@ function updatePageHeight() {
 }
 function layoutKey() {
   const app = $("app"), appearance=readingAppearance();
-  return [readingMode(), textView, showHanja && typeof hanjaSounds==="function", window.innerWidth, window.innerHeight,
+  return [readingMode(), textView, showHanja && typeof hanjaSounds==="function" ? "hanja:" + (typeof HANJA_READING_REVISION === "number" ? HANJA_READING_REVISION : 1) : false, window.innerWidth, window.innerHeight,
     app.clientWidth, readingMode() === "page" ? app.clientHeight : 0,
     $("bar").offsetHeight, $("font-tools").offsetHeight, $("reader-dock").offsetHeight, focusReserve(),
     appearance.id, appearance.fs, JSON.stringify(appearance.style), pagePadding()].join(":");
