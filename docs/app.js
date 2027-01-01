@@ -562,6 +562,7 @@ async function loadBuiltinSutras(url = "data/sutras.json") {
   return { list, offline: response.headers.get("X-Sutra-Offline") === "1" };
 }
 async function refreshList() {
+  checkRelease();
   // 현재 경전 화면이나 URL 해시를 유지하지 않고 홈 목록으로 돌아간 뒤
   // 최신 기본 경전 목록을 다시 받아온다. 사용자가 추가한 경전은 보존한다.
   showList();
@@ -575,7 +576,7 @@ async function refreshList() {
     }
     sutras = list.concat(store.get("mySutras", []));
     if (!current && $("library-results")) showList();
-    toast(offline ? "저장된 경전 목록을 표시합니다. 최신 여부는 확인하지 못했습니다." : "최신 경전 목록을 불러왔습니다.");
+    toast(offline ? "저장된 경전 목록을 표시합니다. 최신 여부는 확인하지 못했습니다." : "현재 버전의 경전 목록을 불러왔습니다.");
   } catch (error) {
     if (request !== refreshRequest) return;
     console.warn("경전 목록 새로고침 실패:", error);
@@ -3326,4 +3327,74 @@ loadBuiltinSutras().then(({ list, offline }) => {
   });
   if (offline) toast("저장된 경전 목록을 표시합니다. 최신 여부는 확인하지 못했습니다.");
 }).catch(error=>{console.warn(error);sutras=store.get("mySutras",[]);showList();toast("기본 경전을 불러오지 못했습니다. 새로고침해 주세요.");});
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).catch(console.warn);
+
+// Only a controlling worker can confirm what the next offline launch will use.
+let checkRelease = () => {};
+(async () => {
+  const button = $("release-status");
+  const show = label => button.textContent = label;
+  if (!("serviceWorker" in navigator)) return show("오프라인 미지원");
+  const sw = navigator.serviceWorker;
+  let applying = false, serial = 0;
+  sw.addEventListener("controllerchange", () => {
+    if (applying && !current && !$("panel").open) location.reload();
+    else report();
+  });
+  let reg;
+  async function report() {
+    const ticket = ++serial;
+    if (reg?.waiting) return show("업데이트 준비 완료 · 적용");
+    if (reg?.installing) return show("업데이트 저장 중");
+    if (!sw.controller) return show("저장 대기 · 다시 확인");
+    const channel = new MessageChannel();
+    const answer = await new Promise(resolve => {
+      const timer = setTimeout(() => resolve(null), 4000);
+      channel.port1.onmessage = e => { clearTimeout(timer); resolve(e.data); };
+      try { sw.controller.postMessage("STATUS", [channel.port2]); } catch { resolve(null); }
+    });
+    channel.port1.close();
+    if (ticket !== serial) return;
+    if (!answer?.ready) return show("저장 미확인 · 재시도");
+    show(answer.version === $("app-version").textContent ?
+      "오프라인 저장 완료" : "새 버전 적용 · 다시 열기");
+  }
+  try {
+    reg = await sw.register("sw.js", {updateViaCache:"none"}).catch(() => sw.getRegistration());
+    if (!reg) throw Error("Registration unavailable");
+    const watch = () => {
+      const worker = reg.installing || reg.waiting;
+      worker?.addEventListener("statechange", () => {
+        if (worker.state === "redundant") {
+          ++serial;
+          show("업데이트 실패 · 재시도");
+        } else setTimeout(report, 0);
+      });
+      report();
+    };
+    reg.addEventListener("updatefound", watch);
+    watch();
+    checkRelease = async () => {
+      if (navigator.onLine && !reg.installing && !reg.waiting) {
+        try { await reg.update(); } catch { toast("업데이트를 확인하지 못했습니다."); }
+      }
+      await report();
+    };
+    button.onclick = () => {
+      if (current || $("panel").open) return;
+      if (reg.waiting) {
+        applying = true;
+        show("적용 중");
+        reg.waiting.postMessage("APPLY");
+      } else if (button.textContent.includes("다시 열기")) location.reload();
+      else checkRelease();
+    };
+    window.addEventListener("online", checkRelease);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) checkRelease();
+    });
+    if (!sw.controller) sw.ready.then(report);
+  } catch {
+    show("저장 미확인 · 다시 열기");
+    button.onclick = () => location.reload();
+  }
+})();

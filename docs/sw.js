@@ -1,5 +1,5 @@
-const CACHE = "sutra-v105";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=105", "app.js?v=105", "daily.js?v=105", "topics.js?v=105", "glossary.js?v=105", "guides.js?v=105", "sections.js?v=105", "hanja.js?v=105", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v106";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=106", "app.js?v=106", "daily.js?v=106", "topics.js?v=106", "glossary.js?v=106", "guides.js?v=106", "sections.js?v=106", "hanja.js?v=106", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -42,6 +42,7 @@ self.addEventListener("install", e => e.waitUntil((async () => {
   // Fetch a complete release together, rather than warming it from the old HTTP cache.
   try {
     await cache.addAll(FILES.map(path => new Request(assetURL(path), {cache: "reload"})));
+    if (!await complete(cache)) throw Error("Release files mismatch");
     for (const path of ["./", "index.html"]) {
       const shell = await cache.match(assetURL(path));
       const html = shell && await shell.text();
@@ -74,94 +75,52 @@ self.addEventListener("install", e => e.waitUntil((async () => {
     throw error;
   }
 })()));
-self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks =>
-  Promise.all(ks.filter(olderRelease).map(k => caches.delete(k)))
-)));
-async function cached(request) {
-  try { return await (await caches.open(CACHE)).match(request); }
-  catch { return undefined; }
-}
 const dataURL = assetURL("data/sutras.json");
-let requestNumber = 0, lastStored = 0;
-let writes = Promise.resolve();
-// A captive or stalled connection may never reject. Bound the wait only
-// when this release has a local copy. A cold online load still gets time.
-const NETWORK_WAIT_MS = 3000;
-async function withLocalFallback(network,local) {
-  let timer;
-  const timeout=new Promise(resolve=>{
-    timer=setTimeout(()=>resolve(local().then(saved=>saved || network)),NETWORK_WAIT_MS);
-  });
-  try { return await Promise.race([network,timeout]); }
-  finally { clearTimeout(timer); }
-}
-async function readData(request) {
-  return withLocalFallback(fetchCatalog(request),async()=>{
-    const saved=await cached(dataURL);
-    return saved && fallback(saved);
-  });
-}
-async function fetchCatalog(request) {
-  const number = ++requestNumber;
-  try {
-    const response = await fetch(request, {cache:"no-store"});
-    if (!response.ok) throw Error("Scripture fetch failed");
-    const list = await response.clone().json();
-    if (!isSutraList(list)) throw Error("Invalid scripture response");
-    // Serialize only the storage step. An earlier request may finish after a newer one.
-    const write = writes.then(async () => {
-      const saved = await cached(dataURL);
-      if (saved) {
-        const old = await saved.clone().json().catch(() => null);
-        if (number < lastStored || (isSutraList(old) && !preservesCatalog(old, list))) {
-          return fallback(saved);
-        }
-      }
-      await (await caches.open(CACHE)).put(dataURL, response.clone());
-      lastStored = number;
-      return response;
-    }).catch(() => response);
-    writes = write.then(() => undefined);
-    return await write;
-  } catch {
-    return fallback(await cached(dataURL));
+async function complete(cache) {
+  for (const path of FILES) {
+    const response = await cache.match(assetURL(path));
+    if (!response?.ok) return false;
+    const bytes = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
+    if (btoa(String.fromCharCode(...new Uint8Array(bytes))) !== hashes[path.split("?")[0]]) return false;
   }
+  return true;
 }
-function fallback(saved) {
-  if (saved) {
-    const headers = new Headers(saved.headers);
-    headers.set("X-Sutra-Offline", "1");
-    return new Response(saved.body, {status:saved.status, statusText:saved.statusText, headers});
-  }
-  return new Response("Offline", {status:503});
-}
-async function cachedShell() {
-  return (await cached(assetURL("index.html"))) || cached(assetURL("./"));
-}
-async function readNavigation(request) {
-  try {
-    const network=fetch(request,{cache:"no-cache"}).then(async response=>{
-      if (!response.ok) throw Error("Navigation unavailable");
-      // Include the body in the timeout, not just the initial headers.
-      await response.clone().arrayBuffer();
-      return response;
-    });
-    return await withLocalFallback(network,cachedShell);
-  } catch {
-    return (await cachedShell()) || new Response("Offline", {status:503});
-  }
-}
-async function readAsset(request) {
-  // Do not use ignoreSearch: an old worker must not supply its old JS/CSS as
-  // a different version requested by a newly deployed HTML document.
-  return (await cached(request)) || fetch(request);
-}
-self.addEventListener("fetch", e => {
-  const request = e.request, url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== SCOPE.origin ||
-      !url.pathname.startsWith(SCOPE.pathname)) return;
-  const path = url.pathname.slice(SCOPE.pathname.length);
-  if (path === "data/sutras.json") e.respondWith(readData(request));
-  else if (request.mode === "navigate" && (path === "" || path === "index.html")) e.respondWith(readNavigation(request));
-  else if (["daily.js", "topics.js", "app.js", "glossary.js", "guides.js", "sections.js", "hanja.js", "style.css", "icon.svg", "manifest.webmanifest"].includes(path)) e.respondWith(readAsset(request));
+self.addEventListener("message", e => {
+  if (e.data === "APPLY") e.waitUntil(self.skipWaiting());
+  if (e.data === "STATUS") e.waitUntil((async () => {
+    const ready = await complete(await caches.open(CACHE)).catch(() => false);
+    e.ports[0]?.postMessage({ready, version:CACHE.slice(6)});
+  })());
 });
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  await self.clients.claim();
+  const older = (await caches.keys()).filter(olderRelease).sort((a,b)=>Number(b.slice(7))-Number(a.slice(7)));
+  await Promise.all(older.slice(1).map(k=>caches.delete(k)));
+})()));
+self.addEventListener("fetch", e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== "GET" || !url.href.startsWith(SCOPE.href)) return;
+  const path = url.pathname.slice(SCOPE.pathname.length);
+  const key = !path || path === "index.html" ? "index.html" :
+    path === "data/sutras.json" ? path : path + url.search;
+  if (!FILES.includes(key)) return;
+  e.respondWith((async () => {
+    const saved = await (await caches.open(CACHE)).match(assetURL(key));
+    return saved || fetch(e.request);
+  })());
+});
+const hashes = {
+  "./": "sEdn/e5vmHopNepMXWHW1Wy47PKYqY6H5glWdNRaZbA=",
+  "index.html": "sEdn/e5vmHopNepMXWHW1Wy47PKYqY6H5glWdNRaZbA=",
+  "style.css": "FRlw9XJFR9QHqR5NBsvhapOCVXC6RWA009KS+M/IfOA=",
+  "app.js": "3BUtDr1STunF/1QNDQfz8QA8gcduX9rZSdTv9UcD7V4=",
+  "daily.js": "D+VlcFJRe8HY4DfEG+49D1fhtqtLPG86l2xM0GSYzsQ=",
+  "topics.js": "Z3ANrT78wXRGGgz7aYw3B1JL69iD/c/dT+YDExW2qR8=",
+  "glossary.js": "pmD+vLohcZCDjMZVPqgv8OXuXzWTJGg3CdDita+Nn7k=",
+  "guides.js": "UNtQAPMrVFQ1TkLxjL6hmvA0pBItmz9RgxodQT6DPV0=",
+  "sections.js": "x5aQvMxjWDK8amZQN4thLqlsU/7QAQEim/UI5kPj6jE=",
+  "hanja.js": "3+kcez5+mLi3RvbneM5TBtmABeQU7OBOa7BBdUz7ofQ=",
+  "icon.svg": "jKtGIRn70wGkofHYD2NDVoceoaHL9d6RPMWxXrO5GMQ=",
+  "manifest.webmanifest": "YECbJHQyA+5M1ABkPIpangNf7lW7oe1JLnHZGJuZzJU=",
+  "data/sutras.json": "G9u4HgdGBfFYxL4SafwR6rLKLGzO7nm7PQMe/I4LEkY="
+};
