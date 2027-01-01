@@ -180,6 +180,7 @@ const HANJA_READINGS = new Map();
   ].join(""));
   for(let i=0;i<pairs.length;i+=2) HANJA_READINGS.set(pairs[i],pairs[i+1]);
 }
+HANJA_READINGS.set("懅","거");
 
 // Match longer readings first. One pronunciation per original character.
 const HANJA_TERMS = new Map();

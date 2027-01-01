@@ -1,5 +1,5 @@
-const CACHE = "sutra-v106";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=106", "app.js?v=106", "daily.js?v=106", "topics.js?v=106", "glossary.js?v=106", "guides.js?v=106", "sections.js?v=106", "hanja.js?v=106", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v107";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=107", "app.js?v=107", "daily.js?v=107", "topics.js?v=107", "glossary.js?v=107", "guides.js?v=107", "sections.js?v=107", "hanja.js?v=107", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -110,17 +110,17 @@ self.addEventListener("fetch", e => {
   })());
 });
 const hashes = {
-  "./": "sEdn/e5vmHopNepMXWHW1Wy47PKYqY6H5glWdNRaZbA=",
-  "index.html": "sEdn/e5vmHopNepMXWHW1Wy47PKYqY6H5glWdNRaZbA=",
+  "./": "tupRW/gTBJAx3PxWkYZvFk0eIr5wMym3D2BHZfsaKNc=",
+  "index.html": "tupRW/gTBJAx3PxWkYZvFk0eIr5wMym3D2BHZfsaKNc=",
   "style.css": "FRlw9XJFR9QHqR5NBsvhapOCVXC6RWA009KS+M/IfOA=",
   "app.js": "3BUtDr1STunF/1QNDQfz8QA8gcduX9rZSdTv9UcD7V4=",
   "daily.js": "D+VlcFJRe8HY4DfEG+49D1fhtqtLPG86l2xM0GSYzsQ=",
   "topics.js": "Z3ANrT78wXRGGgz7aYw3B1JL69iD/c/dT+YDExW2qR8=",
   "glossary.js": "pmD+vLohcZCDjMZVPqgv8OXuXzWTJGg3CdDita+Nn7k=",
   "guides.js": "UNtQAPMrVFQ1TkLxjL6hmvA0pBItmz9RgxodQT6DPV0=",
-  "sections.js": "x5aQvMxjWDK8amZQN4thLqlsU/7QAQEim/UI5kPj6jE=",
-  "hanja.js": "3+kcez5+mLi3RvbneM5TBtmABeQU7OBOa7BBdUz7ofQ=",
+  "sections.js": "RthwTQC69meSkNKto51ucvmrgrYtqPmi6R2X/NwL+C0=",
+  "hanja.js": "gIk7XSCpZpa6j1N+q3gXGE7DQxgNUVmj6xnAiCf5Udk=",
   "icon.svg": "jKtGIRn70wGkofHYD2NDVoceoaHL9d6RPMWxXrO5GMQ=",
   "manifest.webmanifest": "YECbJHQyA+5M1ABkPIpangNf7lW7oe1JLnHZGJuZzJU=",
-  "data/sutras.json": "G9u4HgdGBfFYxL4SafwR6rLKLGzO7nm7PQMe/I4LEkY="
+  "data/sutras.json": "Zdb71AczslXhMjSOxy7Kww41R+xG6K6yp7VvU7qkZ4c="
 };
