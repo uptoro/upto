@@ -1,5 +1,5 @@
-const CACHE = "sutra-v107";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=107", "app.js?v=107", "daily.js?v=107", "topics.js?v=107", "glossary.js?v=107", "guides.js?v=107", "sections.js?v=107", "hanja.js?v=107", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v108";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=108", "app.js?v=108", "daily.js?v=108", "topics.js?v=108", "glossary.js?v=108", "guides.js?v=108", "sections.js?v=108", "hanja.js?v=108", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -42,7 +42,6 @@ self.addEventListener("install", e => e.waitUntil((async () => {
   // Fetch a complete release together, rather than warming it from the old HTTP cache.
   try {
     await cache.addAll(FILES.map(path => new Request(assetURL(path), {cache: "reload"})));
-    if (!await complete(cache)) throw Error("Release files mismatch");
     for (const path of ["./", "index.html"]) {
       const shell = await cache.match(assetURL(path));
       const html = shell && await shell.text();
@@ -69,6 +68,7 @@ self.addEventListener("install", e => e.waitUntil((async () => {
         throw Error("Incomplete scripture release");
       }
     }
+    if (!await complete(cache)) throw Error("Release files mismatch");
   } catch (error) {
     // An incomplete or mismatched release must not replace the active worker.
     await caches.delete(CACHE);
@@ -76,19 +76,22 @@ self.addEventListener("install", e => e.waitUntil((async () => {
   }
 })()));
 const dataURL = assetURL("data/sutras.json");
+async function matchesRelease(path, response) {
+  if (!response?.ok) return false;
+  const bytes = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
+  return btoa(String.fromCharCode(...new Uint8Array(bytes))) === hashes[path.split("?")[0]];
+}
 async function complete(cache) {
   for (const path of FILES) {
     const response = await cache.match(assetURL(path));
-    if (!response?.ok) return false;
-    const bytes = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
-    if (btoa(String.fromCharCode(...new Uint8Array(bytes))) !== hashes[path.split("?")[0]]) return false;
+    if (!await matchesRelease(path, response)) return false;
   }
   return true;
 }
 self.addEventListener("message", e => {
   if (e.data === "APPLY") e.waitUntil(self.skipWaiting());
   if (e.data === "STATUS") e.waitUntil((async () => {
-    const ready = await complete(await caches.open(CACHE)).catch(() => false);
+    const ready = await caches.open(CACHE).then(complete).catch(() => false);
     e.ports[0]?.postMessage({ready, version:CACHE.slice(6)});
   })());
 });
@@ -104,16 +107,35 @@ self.addEventListener("fetch", e => {
   const key = !path || path === "index.html" ? "index.html" :
     path === "data/sutras.json" ? path : path + url.search;
   if (!FILES.includes(key)) return;
-  e.respondWith((async () => {
-    const saved = await (await caches.open(CACHE)).match(assetURL(key));
-    return saved || fetch(e.request);
-  })());
+  e.respondWith(readRelease(key, e.request));
 });
+
+// An unavailable cache must not mix an old shell with a newer online release.
+async function readRelease(key, request) {
+  let cache;
+  try {
+    cache = await caches.open(CACHE);
+    const saved = await cache.match(assetURL(key)) ||
+      (key === "index.html" && await cache.match(assetURL("./")));
+    if (saved) return saved;
+  } catch { /* Private mode or storage unavailable. Try verified network bytes. */ }
+  try {
+    const response = await fetch(request, {cache:"no-store"});
+    if (await matchesRelease(key, response.clone())) {
+      if (cache) {
+        try { await cache.put(assetURL(key), response.clone()); }
+        catch { /* Quota exhausted. The verified response is still readable. */ }
+      }
+      return response;
+    }
+  } catch { /* Offline and no matching local copy. */ }
+  return new Response("Release unavailable", {status:503});
+}
 const hashes = {
-  "./": "tupRW/gTBJAx3PxWkYZvFk0eIr5wMym3D2BHZfsaKNc=",
-  "index.html": "tupRW/gTBJAx3PxWkYZvFk0eIr5wMym3D2BHZfsaKNc=",
+  "./": "ketADEeVN4uLNskN0LpD6BP66g2Bp1oBuKmhI8HTcYw=",
+  "index.html": "ketADEeVN4uLNskN0LpD6BP66g2Bp1oBuKmhI8HTcYw=",
   "style.css": "FRlw9XJFR9QHqR5NBsvhapOCVXC6RWA009KS+M/IfOA=",
-  "app.js": "3BUtDr1STunF/1QNDQfz8QA8gcduX9rZSdTv9UcD7V4=",
+  "app.js": "/PHwYh/f7Qm6lA7AwAn+5popQ1hV3uugFcPoA9xgF8s=",
   "daily.js": "D+VlcFJRe8HY4DfEG+49D1fhtqtLPG86l2xM0GSYzsQ=",
   "topics.js": "Z3ANrT78wXRGGgz7aYw3B1JL69iD/c/dT+YDExW2qR8=",
   "glossary.js": "pmD+vLohcZCDjMZVPqgv8OXuXzWTJGg3CdDita+Nn7k=",

@@ -561,6 +561,7 @@ async function loadBuiltinSutras(url = "data/sutras.json") {
   const list = validateBuiltinSutras(await response.json());
   return { list, offline: response.headers.get("X-Sutra-Offline") === "1" };
 }
+let checkRelease = () => {};
 async function refreshList() {
   checkRelease();
   // 현재 경전 화면이나 URL 해시를 유지하지 않고 홈 목록으로 돌아간 뒤
@@ -3329,7 +3330,6 @@ loadBuiltinSutras().then(({ list, offline }) => {
 }).catch(error=>{console.warn(error);sutras=store.get("mySutras",[]);showList();toast("기본 경전을 불러오지 못했습니다. 새로고침해 주세요.");});
 
 // Only a controlling worker can confirm what the next offline launch will use.
-let checkRelease = () => {};
 (async () => {
   const button = $("release-status");
   const show = label => button.textContent = label;
