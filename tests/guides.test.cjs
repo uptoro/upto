@@ -46,5 +46,5 @@ test("study panel separates commentary and comparison and opens the right paragr
 test("study notes have a matching shell version and offline route",()=>{
   const html=read("index.html"),sw=read("sw.js"),v=html.match(/>v(\d+)</)[1];
   assert.ok(html.includes("guides.js?v="+v) && sw.includes('"guides.js?v='+v+'"'));
-  assert.ok(sw.includes('"guides.js",') && sw.includes("!html.includes('guides.js?v="));
+  assert.ok(sw.includes("FILES.includes(key)") && sw.includes("!html.includes('guides.js?v="));
 });

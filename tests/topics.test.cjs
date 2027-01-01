@@ -29,7 +29,7 @@ test('private items cannot be matched and source catalog is not mutated',()=>{
 test('topic asset has a matching version and service worker offline route',()=>{
   const html=fs.readFileSync(path.join(root,'index.html'),'utf8'),sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
   const version=html.match(/>v(\d+)</)[1];
-  assert.ok(html.includes('topics.js?v='+version));assert.ok(sw.includes('"topics.js?v='+version+'"'));assert.match(sw,/"daily\.js", "topics\.js", "app\.js"/);
+  assert.ok(html.includes('topics.js?v='+version));assert.ok(sw.includes('"topics.js?v='+version+'"'));assert.match(sw,/FILES\.includes\(key\)/);
 });
 test('a lookalike link cannot substitute for a reviewed source',()=>{
   assert.equal(run('topicRows(data.map(b=>b.id==="heart"?{...b,source:"https://example.org/ABC_IT_K0020_T_001"}:b),"공").length'),2);

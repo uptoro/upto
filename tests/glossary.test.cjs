@@ -79,7 +79,7 @@ test('glossary asset is version-matched, precached and routed; UI integration gu
   assert.ok(sw.includes('"glossary.js?v='+version+'"'));
   assert.ok(sw.includes("sutra-v"+version));
   assert.ok(sw.includes("!html.includes('glossary.js?v=' + VERSION"));
-  assert.match(sw,/\["daily\.js", "topics\.js", "app\.js", "glossary\.js",/);
+  assert.match(sw,/FILES\.includes\(key\)/);
   assert.match(app,/typeof showGlossary==="function"/);
   assert.match(app,/typeof glossaryRows==="function"/);
 });
