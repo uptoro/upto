@@ -369,13 +369,20 @@ function capturePosition() {
 }
 // Opening a shared paragraph alone must not replace a saved reading position.
 let previewAnchor=null;
+// A browser can scroll after layout or focus changes without any reading input.
+// Keep the preview read-only until the reader deliberately navigates.
+let previewInputUntil=0;
+function noteReadingInput() {
+  if(current && previewAnchor) previewInputUntil=Date.now()+1500;
+}
+function beginReadingFromPreview() {
+  if(!previewAnchor || !current) return;
+  previewAnchor=null;
+  previewInputUntil=0;
+  rememberOpened(current.id);
+}
 function writePosition(position,activity=false) {
-  if (previewAnchor && position?.anchor===previewAnchor) return;
-  if (!position) return;
-  if (previewAnchor) {
-    previewAnchor=null;
-    rememberOpened(position.id);
-  }
+  if (!position || previewAnchor) return;
   try {
     store.set(POSITION_PREFIX + position.id, position);
     // Keep the old vertical key for backward compatibility.
@@ -463,6 +470,10 @@ function onReadingScroll(mode) {
     return;
   }
   if (readingPosition && Math.abs(currentOffset(mode) - readingPosition.offset) <= 1) return;
+  if (previewAnchor) {
+    if(Date.now()>previewInputUntil) return;
+    beginReadingFromPreview();
+  }
   readingPosition = capturePosition();
   updateProgress();
   cancelSave();
@@ -495,6 +506,7 @@ function updateProgress() {
 let progressDragging = false;
 function jumpProgress(value) {
   if (!current) return;
+  beginReadingFromPreview();
   if (readingMode() === "page") $("app").scrollTo({ left: pageOffset(pageMax() * value), behavior: "auto" });
   else window.scrollTo({ top: scrollMax() * value, behavior: "auto" });
   if (!restoringPosition) {
@@ -515,6 +527,7 @@ function readerScrollBehavior() {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 }
 function movePage(direction) {
+  noteReadingInput();
   stopNarration();
   if (!current) return;
   const app = $("app");
@@ -1522,6 +1535,7 @@ function openSutra(id,sharedRow=null,origin="공유 구절") {
     const block=textView==="orig" && s.paragraphs[sharedRow.number-1].orig?.trim()
       ? sharedRow.orig : sharedRow.ko;
     revealBlock(block);
+    previewInputUntil=0;
     previewAnchor={block,offset:0};
     restorePosition({id,mode:"anchor",anchor:previewAnchor});
     markParagraph(block);
@@ -3104,7 +3118,7 @@ function showBookmarks() {
 }
 
 function restartFromBeginning() {
-  previewAnchor=null;
+  beginReadingFromPreview();
   try { store.set("scroll:" + current.id, 0); }
   catch { toast("처음으로 이동합니다. 저장 공간이 부족하거나 저장이 제한되어 위치가 유지되지 않을 수 있습니다."); }
   restorePosition({ id: current.id, mode: readingMode(), offset: 0,
@@ -3132,6 +3146,15 @@ $("audio-follow").onclick = toggleFollow;
 $("audio-prev").onclick = () => moveNarration(-1);
 $("audio-next").onclick = () => moveNarration(1);
 window.addEventListener("pagehide", () => stopNarration());
+document.addEventListener("wheel",event=>{
+  if(current && !$("panel").open && (event.deltaX || event.deltaY)) noteReadingInput();
+},{passive:true});
+document.addEventListener("touchmove",event=>{
+  if(!swipeStart || event.touches.length!==1 || !current || $("panel").open) return;
+  const touch=event.touches[0];
+  const distance=readingMode()==="page" ? touch.clientX-swipeStart.x : touch.clientY-swipeStart.y;
+  if(Math.abs(distance)>4) noteReadingInput();
+},{passive:true});
 document.addEventListener("touchstart", (event) => {
   if (!current || !$("app").contains(event.target) || event.touches.length !== 1) {
     swipeStart = null;
@@ -3156,6 +3179,7 @@ document.addEventListener("touchend", (event) => {
   if ($("app").classList.contains("page-mode")) {
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dy) < 90 && !window.getSelection()?.toString()) {
       stopNarration();
+      noteReadingInput();
       const target = pageStep(startLeft, dx < 0 ? 1 : -1);
       $("app").scrollTo({ left: target, behavior: readerScrollBehavior() });
     }
@@ -3170,6 +3194,7 @@ document.addEventListener("keydown",event=>{
     event.preventDefault();setFocus(false);return;
   }
   if(/INPUT|TEXTAREA|SELECT|BUTTON/.test(event.target.tagName)) return;
+  if(["ArrowUp","ArrowDown","PageUp","PageDown","Home","End"," "].includes(event.key)) noteReadingInput();
   if(readingMode()==="page" && ["ArrowLeft","ArrowRight","PageUp","PageDown"].includes(event.key)) {
     event.preventDefault();movePage(["ArrowLeft","PageUp"].includes(event.key)?-1:1);
   }
@@ -3321,6 +3346,7 @@ function jumpToAnchor(anchor,hit=null) {
   if ($("panel").open) $("panel").close();
   requestAnimationFrame(()=>{
     if(current?.id!==id) return;
+    beginReadingFromPreview();
     restorePosition({id,mode:"anchor",offset:0,anchor});
     recordReading(readingPosition);
     if(hit) highlightPassage(hit);

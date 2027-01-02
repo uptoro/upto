@@ -1195,7 +1195,9 @@ test("preview keeps last book and saved anchor until actual navigation",()=>{
     previewAnchor={block:4,offset:0};writePosition({id:"heart",anchor:previewAnchor,offset:23})`);
   assert.equal(run('store.get(POSITION_PREFIX+"heart").offset'),77);
   assert.equal(JSON.parse(store.get("last")),"sample-long");
-  run('writePosition({id:"heart",anchor:{block:5,offset:0},offset:55})');
+  run('current=data[0];writePosition({id:"heart",anchor:{block:5,offset:0},offset:55})');
+  assert.equal(run('store.get(POSITION_PREFIX+"heart").offset'),77);
+  run('beginReadingFromPreview();writePosition({id:"heart",anchor:{block:5,offset:0},offset:55})');
   assert.equal(run('store.get(POSITION_PREFIX+"heart").offset'),55);
   assert.equal(JSON.parse(store.get("last")),"heart");
 });
@@ -2127,4 +2129,23 @@ test("invalid or stale additions cannot target another paragraph, and leading no
   run('const books=[{id:"book",paragraphs:[{ko:"a"},{ko:"note"},{ko:"b",orig:"乙"}]}]');
   assert.equal(run('latestAdditions(books,[["book",1,0,3],["book",2,2,4],["book",3,2,2],["my-test",4,1,3]]).size'),0);
   assert.equal(run('latestAdditions(books,[["book",4,2,3]]).get("book").number'),3);
+});
+
+test("delayed layout scroll and leaving a new verse cannot commit a preview without input",()=>{
+  for(const mode of ["scroll","page"]){
+    const {ctx,run,store}=appContext();
+    ctx.mode=mode;
+    run(`current=data[0];store.set("readingMode",mode);store.set("last","diamond-sutra");
+      store.set("readingPosition:heart",{offset:17,progress:.6});
+      previewAnchor={block:2,offset:0};readingPosition={id:"heart",anchor:previewAnchor,offset:22,layout:"same"};
+      layoutKey=()=>"same";currentOffset=()=>32;updateProgress=()=>{};
+      capturePosition=()=>({id:"heart",mode,anchor:{block:3,offset:4},offset:32,layout:"same",progress:.21});
+      onReadingScroll(mode);flushPosition();`);
+    assert.equal(run('store.get("readingPosition:heart").progress'),.6);
+    assert.equal(run('store.get("last")'),"diamond-sutra");
+    assert.equal(store.has("scroll:heart"),false);
+    run('currentOffset=()=>65;noteReadingInput();onReadingScroll(mode);flushPosition()');
+    assert.equal(run('store.get("readingPosition:heart").progress'),.21);
+    assert.equal(run('store.get("last")'),"heart");
+  }
 });

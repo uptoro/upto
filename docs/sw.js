@@ -1,5 +1,5 @@
-const CACHE = "sutra-v109";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=109", "app.js?v=109", "daily.js?v=109", "topics.js?v=109", "glossary.js?v=109", "guides.js?v=109", "sections.js?v=109", "hanja.js?v=109", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v110";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=110", "app.js?v=110", "daily.js?v=110", "topics.js?v=110", "glossary.js?v=110", "guides.js?v=110", "sections.js?v=110", "hanja.js?v=110", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -132,10 +132,10 @@ async function readRelease(key, request) {
   return new Response("Release unavailable", {status:503});
 }
 const hashes = {
-  "./": "fBU/vv0+AtgqDrkRPG4sxnR4BS2lD0PsY36jIG/y0Q0=",
-  "index.html": "fBU/vv0+AtgqDrkRPG4sxnR4BS2lD0PsY36jIG/y0Q0=",
+  "./": "6qF6bKplghPQYe38NJ1X7am4XuGkcxA/1JvY85Ainh4=",
+  "index.html": "6qF6bKplghPQYe38NJ1X7am4XuGkcxA/1JvY85Ainh4=",
   "style.css": "paH77gwt1yXZdG9dYN8Mu0xjYRR1xU3NUp1UHJ5XiaY=",
-  "app.js": "UrNvLrZIUpw86+NNSGxqtiz+IVe5koGgCMFbSDv2eQU=",
+  "app.js": "gf4Guqih+XKXlGRjp3SRZjznOQOnynGQYq3wVpRdea0=",
   "daily.js": "D+VlcFJRe8HY4DfEG+49D1fhtqtLPG86l2xM0GSYzsQ=",
   "topics.js": "Z3ANrT78wXRGGgz7aYw3B1JL69iD/c/dT+YDExW2qR8=",
   "glossary.js": "pmD+vLohcZCDjMZVPqgv8OXuXzWTJGg3CdDita+Nn7k=",
