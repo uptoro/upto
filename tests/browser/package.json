@@ -1,0 +1,7 @@
+{
+  "name": "sutra-release-browser-check",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Playwright WebKit release gate",
+  "dependencies": {"playwright": "1.62.1"}
+}

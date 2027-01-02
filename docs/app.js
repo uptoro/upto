@@ -598,15 +598,49 @@ async function refreshList() {
   }
 }
 
-// URL updates can be throttled by the browser. Keep navigation usable.
-function syncReaderAddress(id) {
-  const hash = id ? "#" + id : "";
-  if (location.hash === hash) return;
+// Only store navigation metadata, never book content, queries or personal notes.
+let followingHistory = false;
+function readerDepth() {
+  const n=history.state?.sutraDepth;
+  return Number.isSafeInteger(n) && n>0 && n<history.length ? n : 0;
+}
+function syncReaderAddress(id,row=null) {
+  const hash=id ? "#"+id : "";
+  const base=location.pathname+location.search;
   try {
-    history.replaceState(null, "", location.pathname + location.search + hash);
+    if (id && !followingHistory && history.pushState) {
+      const depth=readerDepth();
+      // Direct links need a library entry too. Reloading must not add another.
+      if (location.hash===hash && depth) return;
+      if (!depth && location.hash) history.replaceState(null,"",base);
+      if (location.hash!==hash) {
+        history.pushState({sutraDepth:depth+1,paragraph:row?.number||null},"",base+hash);
+        return;
+      }
+    }
+    if (location.hash!==hash) history.replaceState(null,"",base+hash);
   } catch (error) {
-    console.warn("읽기 주소 갱신 실패", error.name);
+    console.warn("읽기 주소 갱신 실패",error.name);
   }
+}
+function followReaderHistory() {
+  const next=location.hash.slice(1);
+  if (next.startsWith("passage/")) return; // handled by hashchange
+  if ((!current && !next) || current?.id===next) return;
+  if (!leaveMemo()) {
+    syncReaderAddress(current?.id||"");
+    return;
+  }
+  if ($("panel").open) $("panel").close();
+  followingHistory=true;
+  try {
+    const book=sutras.find(s=>s.id===next);
+    if (!book) return showList();
+    const number=history.state?.paragraph;
+    const row=Number.isSafeInteger(number) && number>0 && number<=book.paragraphs.length
+      ? passageOutline(book)[number-1] : null;
+    openSutra(next,row,"구절");
+  } finally { followingHistory=false; }
 }
 // Session-only return point. A hit is identified by its text location, not
 // its rank, since opening a book can reorder the recent list.
@@ -632,6 +666,11 @@ function restoreLibraryRow(results,point) {
   row.focus({preventScroll:true});
 }
 function showList() {
+  // Consume the app's own entries on Home instead of leaving duplicate homes.
+  if (current && !followingHistory && typeof history!=="undefined" && readerDepth()) {
+    try { history.go(-readerDepth()); return; }
+    catch (error) { console.warn("서재 이동 실패",error.name); }
+  }
   const point=current ? libraryReturn : null;
   libraryReturn=null;
   stopNarration();
@@ -1500,7 +1539,7 @@ function openSutra(id,sharedRow=null,origin="공유 구절") {
   $("reader-dock").hidden = false;
   document.body.classList.add("reading-open");
   if (!sharedRow) rememberOpened(id);
-  syncReaderAddress(id);
+  syncReaderAddress(id,sharedRow);
   $("title").textContent = s.title;
   $("back").hidden = false;
   $("tools").hidden = false;
@@ -3389,6 +3428,7 @@ loadBuiltinSutras().then(({ list, offline }) => {
     openPassage(hash);
   } else if (hash && sutras.some(s=>s.id===hash)) openSutra(hash);
   else showList();
+  window.addEventListener("popstate",followReaderHistory);
   window.addEventListener("hashchange",()=>{
     const next=location.hash.slice(1);
     if (next.startsWith("passage/")) openPassage(next);
