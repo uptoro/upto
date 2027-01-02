@@ -1139,6 +1139,35 @@ function bulkCollapse(previous, keys, collapse) {
   const active = new Set(keys);
   return [...new Set([...previous.filter(k=>!active.has(k)), ...(collapse ? keys : [])])];
 }
+// Keep one row per book. Only complete ranges from this release are actionable.
+function latestAdditions(books,history) {
+  const catalog=new Map(books.map(b=>[b.id,b]));
+  const latest=new Map();
+  for(const [id,version,start,end] of history) {
+    const book=catalog.get(id);
+    if(!book || id.startsWith("my-") || !Number.isInteger(start) || !Number.isInteger(end) ||
+       start<1 || end<start || book.paragraphs.length!==end) continue;
+    const first=book.paragraphs.slice(start-1,end).findIndex(p=>p.orig?.trim());
+    latest.set(id,{version,start,end,number:first<0?start:start+first,rank:latest.size});
+  }
+  return latest;
+}
+function orderByAdditions(list,updates) {
+  // Keep the prior reverse insertion order for personal books and untracked ties.
+  return list.reverse().sort((a,b)=>(updates.get(b.id)?.rank??-1)-(updates.get(a.id)?.rank??-1));
+}
+function additionButton(book,entry) {
+  const row=passageOutline(book)[entry.number-1];
+  const label=entry.start===1?"처음부터":"새 구절";
+  const button=el("button",{type:"button",className:"addition-open",
+    "aria-label":book.title+" "+label+" · "+entry.number+"문단부터 읽기",textContent:label+" ›"});
+  button.dataset.libraryKey=libraryKey(book.id,{label:"addition",block:row.ko});
+  button.onclick=()=>{
+    libraryReturn={key:button.dataset.libraryKey,top:button.getBoundingClientRect().top,limit:40};
+    openSutra(book.id,row,entry.start===1?"신규 수록":"증보 구절");
+  };
+  return button;
+}
 function renderLibrary(container = $("library-results"),limit=40) {
   if (!container) return;
   container.replaceChildren();
@@ -1150,9 +1179,11 @@ function renderLibrary(container = $("library-results"),limit=40) {
   if (libraryTab === "recent") list = list.filter(s => recents.includes(s.id));
   if (libraryTab === "favorites") list = list.filter(s => fav.includes(s.id));
   if (libraryTab === "personal") list = list.filter(s => s.id.startsWith("my-"));
-  if (librarySort === "title") list.sort((a,b) => a.title.localeCompare(b.title,"ko"));
+  const updates=librarySort==="new" ? latestAdditions(list,typeof CATALOG_ADDITIONS==="undefined"?[]:CATALOG_ADDITIONS) : null;
+  const renderItem=s=>itemButton(s,"",updates?.get(s.id));
+  if (updates) orderByAdditions(list,updates);
+  else if (librarySort === "title") list.sort((a,b) => a.title.localeCompare(b.title,"ko"));
   else if (librarySort === "recent" || libraryTab === "recent") list.sort((a,b) => (recents.indexOf(a.id) < 0 ? 999 : recents.indexOf(a.id)) - (recents.indexOf(b.id) < 0 ? 999 : recents.indexOf(b.id)));
-  else if (librarySort === "new") list.reverse();
   const sort = el("select", { "aria-label": "서재 정렬" });
   [["default","기본 순서"],["title","제목순"],["recent","최근 읽은 순"],["new","최근 추가순"]].forEach(([value,textContent]) => sort.append(el("option", { value,textContent })));
   sort.value = librarySort;
@@ -1197,11 +1228,11 @@ function renderLibrary(container = $("library-results"),limit=40) {
       remove.onclick = () => deleteFolder(folder);
       details.append(el("div",{className:"folder-actions"},[rename,remove]));
     }
-    details.append(entries.length ? el("div",{className:"group-content"},entries.map(s=>itemButton(s))) : el("div",{className:"empty",textContent:"비어 있는 폴더입니다."}));
+    details.append(entries.length ? el("div",{className:"group-content"},entries.map(renderItem)) : el("div",{className:"empty",textContent:"비어 있는 폴더입니다."}));
     container.append(details);
   }
   if (q || libraryTab === "favorites" || libraryTab === "recent") {
-    if (list.length) container.append(el("div",{className:"group-content"},list.map(s=>itemButton(s))));
+    if (list.length) container.append(el("div",{className:"group-content"},list.map(renderItem)));
     else container.append(el("div",{className:"empty",textContent:q ? "검색 결과가 없습니다." : libraryTab === "favorites" ? "경전 제목 옆의 ☆을 누르면 여기에 모입니다." : "경전을 열면 여기에 최근 읽은 순서로 표시됩니다."}));
     return;
   }
@@ -1211,7 +1242,11 @@ function renderLibrary(container = $("library-results"),limit=40) {
     if (!builtIn.has(k)) builtIn.set(k,[]);
     builtIn.get(k).push(s);
   });
-  for (const [name,entries] of builtIn) group(name,entries);
+  if(updates && builtIn.size) {
+    // A single timeline across groups. Do not write to the user's folded categories.
+    const books=list.filter(s=>!s.id.startsWith("my-"));
+    container.append(el("div",{className:"group-content"},books.map(renderItem)));
+  } else for (const [name,entries] of builtIn) group(name,entries);
   const personal = list.filter(s=>s.id.startsWith("my-"));
   const unfiled = personal.filter(s=>!s.folderId || !folders.some(f=>f.id===s.folderId));
   if (unfiled.length || libraryTab === "personal") group("내 경전",unfiled);
@@ -1356,11 +1391,16 @@ function toggleFavorite(id,button) {
   count.textContent=String(homeState(sutras,[],next).favorites);
   count.hidden=count.textContent==="0";
 }
-function itemButton(s, cls = "") {
+function itemButton(s, cls = "", entry = null) {
   const saved = store.get(POSITION_PREFIX + s.id, null);
   const b = el("button", { className: "item " + cls, type:"button" }, [
     s.title, el("small", { textContent: s.subtitle || "" })
   ]);
+  if(entry?.version) {
+    const range=entry.start===entry.end ? entry.start : entry.start+"–"+entry.end;
+    const kind=entry.start===1?"신규 수록":"증보";
+    b.append(el("small",{className:"addition-info",textContent:kind+" · "+range+"문단 · V"+entry.version}));
+  }
   const pct = Math.round(clamp(saved?.progress || 0,1)*100);
   if (saved) {
     const bar=el("span",{className:"mini-progress"},[el("i")]);
@@ -1372,6 +1412,7 @@ function itemButton(s, cls = "") {
   const row = el("div", { className: "item-row" }, [b]);
   const fav = el("button", { className:"favorite", type:"button", "aria-label":s.title+" 즐겨찾기", "aria-pressed":String(favorites().includes(s.id)), textContent:favorites().includes(s.id)?"★":"☆" });
   fav.onclick = () => toggleFavorite(s.id,fav);
+  if(entry?.version) row.append(additionButton(s,entry));
   row.append(fav);
   if (!s.id.startsWith("my-")) return row;
 

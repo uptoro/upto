@@ -1,5 +1,5 @@
-const CACHE = "sutra-v108";
-const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=108", "app.js?v=108", "daily.js?v=108", "topics.js?v=108", "glossary.js?v=108", "guides.js?v=108", "sections.js?v=108", "hanja.js?v=108", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
+const CACHE = "sutra-v109";
+const FILES = ["./", "index.html", "style.css", "app.js", "style.css?v=109", "app.js?v=109", "daily.js?v=109", "topics.js?v=109", "glossary.js?v=109", "guides.js?v=109", "sections.js?v=109", "hanja.js?v=109", "icon.svg", "manifest.webmanifest", "data/sutras.json"];
 // Shell version is independent from the cache namespace: a data-only
 // update may increment the cache version without changing HTML/JS/CSS.
 const VERSION = new URL(FILES.find(path => path.startsWith("app.js?")), self.registration.scope).searchParams.get("v");
@@ -132,15 +132,15 @@ async function readRelease(key, request) {
   return new Response("Release unavailable", {status:503});
 }
 const hashes = {
-  "./": "ketADEeVN4uLNskN0LpD6BP66g2Bp1oBuKmhI8HTcYw=",
-  "index.html": "ketADEeVN4uLNskN0LpD6BP66g2Bp1oBuKmhI8HTcYw=",
-  "style.css": "FRlw9XJFR9QHqR5NBsvhapOCVXC6RWA009KS+M/IfOA=",
-  "app.js": "/PHwYh/f7Qm6lA7AwAn+5popQ1hV3uugFcPoA9xgF8s=",
+  "./": "fBU/vv0+AtgqDrkRPG4sxnR4BS2lD0PsY36jIG/y0Q0=",
+  "index.html": "fBU/vv0+AtgqDrkRPG4sxnR4BS2lD0PsY36jIG/y0Q0=",
+  "style.css": "paH77gwt1yXZdG9dYN8Mu0xjYRR1xU3NUp1UHJ5XiaY=",
+  "app.js": "UrNvLrZIUpw86+NNSGxqtiz+IVe5koGgCMFbSDv2eQU=",
   "daily.js": "D+VlcFJRe8HY4DfEG+49D1fhtqtLPG86l2xM0GSYzsQ=",
   "topics.js": "Z3ANrT78wXRGGgz7aYw3B1JL69iD/c/dT+YDExW2qR8=",
   "glossary.js": "pmD+vLohcZCDjMZVPqgv8OXuXzWTJGg3CdDita+Nn7k=",
   "guides.js": "UNtQAPMrVFQ1TkLxjL6hmvA0pBItmz9RgxodQT6DPV0=",
-  "sections.js": "RthwTQC69meSkNKto51ucvmrgrYtqPmi6R2X/NwL+C0=",
+  "sections.js": "pAyoF0h1N5Scv5CTV/bZAAYmWfkdNiGwLRizpntKy40=",
   "hanja.js": "gIk7XSCpZpa6j1N+q3gXGE7DQxgNUVmj6xnAiCf5Udk=",
   "icon.svg": "jKtGIRn70wGkofHYD2NDVoceoaHL9d6RPMWxXrO5GMQ=",
   "manifest.webmanifest": "YECbJHQyA+5M1ABkPIpangNf7lW7oe1JLnHZGJuZzJU=",

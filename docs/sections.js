@@ -93,3 +93,46 @@ function sectionPicker(book,books,box,list,rows,index,move) {
     box.append(link);
   }
 }
+
+// Oldest first. Version 0 denotes the pre-V98 baseline, without a guessed date.
+// seal.py appends new ranges when publishing. Do not move prior boundaries.
+// [book ID, release, first paragraph, last paragraph] (one-based, inclusive)
+const CATALOG_ADDITIONS = [
+  ["heart", 0, 1, 10],
+  ["sample-long", 0, 1, 8],
+  ["seven-buddhas", 0, 1, 1],
+  ["dhammapada-pair", 0, 1, 2],
+  ["diamond-sutra", 0, 1, 5],
+  ["lotus-sutra", 0, 1, 4],
+  ["avatamsaka-juelin", 0, 1, 15],
+  ["sam-agama-four-truths", 0, 1, 7],
+  ["vimalakirti-intro", 0, 1, 14],
+  ["amitabha-sutra", 0, 1, 6],
+  ["mahayana-mahaparinirvana", 0, 1, 12],
+  ["sam-agama-anatta", 0, 1, 16],
+  ["ksitigarbha-vow", 0, 1, 17],
+  ["larger-sukhavativyuha", 0, 1, 19],
+  ["srimala-sutra", 0, 1, 24],
+  ["contemplation-amitabha", 0, 1, 22],
+  ["perfect-enlightenment-sutra", 0, 1, 18],
+  ["medicine-buddha-vow", 0, 1, 31],
+  ["buddha-final-instructions", 0, 1, 24],
+  ["forty-two-chapters", 0, 1, 30],
+  ["shurangama-ananda-mind", 0, 1, 15],
+  ["brahmajala-bodhisattva-precepts", 0, 1, 14],
+  ["parents-grace", 0, 1, 21],
+  ["pumenpin", 0, 1, 15],
+  ["long-agama-parinirvana", 0, 1, 27],
+  ["samantabhadra-vows", 0, 1, 19],
+  ["eight-great-realizations", 0, 1, 24],
+  ["platform-sutra", 0, 1, 32],
+  ["madhyama-agama-poisoned-arrow", 0, 1, 16],
+  ["lankavatara-sutra", 0, 1, 23],
+  ["tathagatagarbha-sutra", 0, 1, 18],
+  ["golden-light-sutra", 0, 1, 29],
+  ["dhammapada-pair", 98, 3, 8],
+  ["sam-agama-379", 99, 1, 25],
+  ["diamond-sutra", 102, 6, 38],
+  ["diamond-sutra", 104, 39, 61],
+  ["dhammapada-pair", 107, 9, 31]
+];
