@@ -2035,3 +2035,96 @@ test("an interrupted release download leaves only the working cache",async()=>{
   await assert.rejects(h.lifecycle("install"),/precache failed/);
   assert.deepEqual(await h.caches.keys(),["sutra-v100"]);
 });
+
+test("release ledger covers every built-in without gaps and uses the newest range only",()=>{
+  const {run}=sectionContext();
+  const ends=new Map();
+  for(const [id,version,start,end] of run("CATALOG_ADDITIONS")){
+    assert.equal(start,(ends.get(id)||0)+1,id);
+    assert.ok(end>=start && version>=0);
+    ends.set(id,end);
+  }
+  assert.equal(ends.size,data.length);
+  for(const b of data) assert.equal(ends.get(b.id),b.paragraphs.length,b.id);
+  const list=run("orderByAdditions(data.slice(),latestAdditions(data,CATALOG_ADDITIONS.filter(r=>r[1]<=107)))");
+  if(run("CATALOG_ADDITIONS.at(-1)[1]")===107)
+    assert.deepEqual(list.slice(0,3).map(b=>b.id),["dhammapada-pair","diamond-sutra","sam-agama-379"]);
+  assert.equal(new Set(list.map(b=>b.id)).size,data.length);
+});
+test("latest sort beats reading order, keeps favorites filtered, and title still resumes",()=>{
+  const {ctx,run,store}=sectionContext();
+  const make=()=>({children:[],style:{},dataset:{},setAttribute(k,v){this[k]=v},
+    append(...xs){this.children.push(...xs)},replaceChildren(){this.children=[]},
+    get firstChild(){return this.children[0]},getBoundingClientRect(){return {top:216}}});
+  ctx.document.createElement=make;ctx.box=make();
+  run(`sutras=data;updateHome=()=>{};librarySort="new";
+    store.set("favorites",["diamond-sutra","dhammapada-pair"]);
+    store.set("recentSutras",["diamond-sutra","dhammapada-pair"]);
+    store.set("readingPosition:dhammapada-pair",{progress:.3});
+    openSutra=(id,row)=>globalThis.target=[id,row?.number];`);
+  const before=[...store];
+  for(const tab of ["recent","favorites","all"]){
+    ctx.tab=tab;
+    run('libraryTab=tab;renderLibrary(box)');
+    const rows=ctx.box.children[1].children;
+    if(tab!=="all")assert.equal(rows.length,2);
+    const sorted=run("orderByAdditions(sutras.slice(),latestAdditions(sutras,CATALOG_ADDITIONS))");
+    const ids=sorted.filter(b=>tab==="all"||["dhammapada-pair","diamond-sutra"].includes(b.id)).map(b=>b.id);
+    assert.deepEqual(rows.map(r=>JSON.parse(r.children[0].dataset.libraryKey)[0]),ids);
+    for(const id of ["dhammapada-pair","diamond-sutra"]){
+      const [title,jump]=rows[ids.indexOf(id)].children;
+      const n=run("latestAdditions(data,CATALOG_ADDITIONS)").get(id).number;
+      jump.onclick();assert.deepEqual([...ctx.target],[id,n]);
+      assert.equal(run("libraryReturn.key"),jump.dataset.libraryKey);
+      title.onclick();assert.deepEqual([...ctx.target],[id,undefined]);
+    }
+  }
+  assert.deepEqual([...store],before);
+});
+test("offline iPhone and iPad viewport simulations resolve V107 and V104 source anchors",async()=>{
+  const h=swHarness();await h.lifecycle("install");await h.lifecycle("activate");h.setOffline(true);
+  const file=h.files.find(s=>s.startsWith("sections.js?"));
+  const source=await (await h.request(file)).text();
+  const catalog=await (await h.request("data/sutras.json")).json();
+  for(const width of [390,844,820,1180]){
+    const {run,ctx,el}=appContext();
+    vm.runInContext(source,ctx);
+    ctx.window={innerWidth:width,innerHeight:width>800?390:844,scrollY:0,
+      scrollTo(arg){this.scrollY=arg.top||0}};
+    el.clientWidth=width;el.scrollWidth=width*100;
+    el.scrollTo=({left})=>{el.scrollLeft=left};
+    el.getBoundingClientRect=()=>({left:0});
+    ctx.document.documentElement={scrollHeight:90000};
+    run(`layoutKey=()=>String(window.innerWidth);pagePadding=()=>12;readerTop=()=>64;
+      updatePageHeight=updateProgress=()=>{};readAnchor=()=>({block:0,offset:0});
+      positionBlocks=()=>Array.from({length:140},(_,index)=>({index}));
+      characterRect=b=>({left:b.index*window.innerWidth+12-$("app").scrollLeft,
+        top:b.index*180-window.scrollY});`);
+    ctx.catalog=catalog.map(b=>({...b,paragraphs:b.paragraphs.slice(0,b.id==="diamond-sutra"?61:b.id==="dhammapada-pair"?31:undefined)}));
+    run("const news=latestAdditions(catalog,CATALOG_ADDITIONS.filter(r=>r[1]<=107))");
+    for(const [id,n,prefix] of [["dhammapada-pair",9,"行見身淨"],["diamond-sutra",39,"「須菩提！如恒河"]]){
+      ctx.id=id;
+      assert.equal(run("news.get(id).number"),n);
+      const book=ctx.catalog.find(b=>b.id===id);
+      assert.ok(book.paragraphs[n-1].orig.startsWith(prefix));
+      ctx.row=run("passageOutline(catalog.find(b=>b.id===id))[news.get(id).number-1]");
+      assert.equal(ctx.row.ko,book.paragraphs.slice(0,n-1).reduce((a,p)=>a+(p.orig?2:1),0));
+      assert.equal(ctx.row.orig,ctx.row.ko+1);
+      for(const mode of ["page","scroll"]) for(const block of [ctx.row.ko,ctx.row.orig]){
+        ctx.mode=mode;ctx.block=block;
+        run(`current=catalog.find(b=>b.id===id);
+          store.set("readingMode",mode);store.set("readingPosition:"+id,{offset:27});
+          previewAnchor={block,offset:0};restorePosition({id,mode:"anchor",anchor:previewAnchor});
+          flushPosition();`);
+        assert.equal(mode==="page"?el.scrollLeft:ctx.window.scrollY,mode==="page"?block*width:block*180-64);
+        assert.equal(run('store.get("readingPosition:"+id).offset'),27);
+      }
+    }
+  }
+});
+test("invalid or stale additions cannot target another paragraph, and leading notes are skipped",()=>{
+  const {run}=appContext();
+  run('const books=[{id:"book",paragraphs:[{ko:"a"},{ko:"note"},{ko:"b",orig:"乙"}]}]');
+  assert.equal(run('latestAdditions(books,[["book",1,0,3],["book",2,2,4],["book",3,2,2],["my-test",4,1,3]]).size'),0);
+  assert.equal(run('latestAdditions(books,[["book",4,2,3]]).get("book").number'),3);
+});

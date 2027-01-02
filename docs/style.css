@@ -549,3 +549,10 @@ body:not(.reading-open) :is(#bar, #app) {
   -webkit-user-select:none;
   user-select:none;
 }
+
+.group-content .item .addition-info { color:var(--accent); font-weight:650; margin-top:3px; }
+.addition-open {
+  flex:none; min-height:44px; padding:6px 10px; border:0; border-radius:14px;
+  font-size:13px; font-weight:650; background:var(--accent-soft); color:var(--accent);
+}
+.addition-open:active { background:var(--accent); color:var(--card); }
