@@ -2149,3 +2149,31 @@ test("delayed layout scroll and leaving a new verse cannot commit a preview with
     assert.equal(run('store.get("last")'),"heart");
   }
 });
+
+test("browser history returns to library, supports forward previews and keeps the release URL",()=>{
+  const {ctx,run}=appContext();
+  const stack=["/upto/?v=112"], states=[null];
+  ctx.location={pathname:"/upto/",search:"?v=112",hash:""};
+  ctx.history={length:1,state:null,pushState(state,_,url){
+    stack.push(url);states.push(state);this.state=state;this.length++;
+    ctx.location.hash=new URL(url,"https://example.org").hash;
+  }};
+  run('sutras=data;current=data[0];syncReaderAddress(current.id,{number:2});syncReaderAddress(current.id)');
+  assert.deepEqual(stack,["/upto/?v=112","/upto/?v=112#"+data[0].id]);
+  ctx.location.hash="";ctx.history.state=null;
+  run('showList=()=>{current=null};followReaderHistory()');
+  assert.equal(run("current"),null);
+  ctx.location.hash="#"+data[0].id;ctx.history.state=states[1];
+  run('let forward;openSutra=(id,row)=>{forward=row;syncReaderAddress(id,row)};followReaderHistory()');
+  assert.equal(run('forward.number'),2);assert.equal(stack.length,2);
+});
+test("canceling browser back with an unsaved memo keeps the book and editor open",()=>{
+  const {ctx,run,el}=appContext();
+  el.open=true;
+  ctx.location={pathname:"/upto/",search:"",hash:""};
+  ctx.history={length:2,state:null,pushState(state,_,url){ctx.location.hash=url.slice(url.indexOf("#"));}};
+  ctx.confirm=()=>false;
+  run('sutras=data;current=data[0];memoDirty=()=>true;followReaderHistory()');
+  assert.equal(ctx.location.hash,"#"+data[0].id);
+  assert.equal(run("current.id"),data[0].id);assert(el.open);
+});
